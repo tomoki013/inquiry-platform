@@ -70,6 +70,52 @@ describe("Intake: contacts", () => {
     expect(JSON.stringify(result)).not.toContain("地図が開きません");
   });
 
+  it("returns the same public ticket number on retries and posts one private Discord notification", async () => {
+    const projectId = await testEnv.DB.prepare(
+      "SELECT id FROM apps WHERE slug='prism'",
+    ).first<string>("id");
+    if (!projectId) throw new Error("missing test project");
+    const webhook = "https://discord.com/api/webhooks/123456/Test_Secret";
+    const send = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }),
+    );
+    vi.stubGlobal("fetch", send);
+    const { client, ctx } = bind(projectApi, {
+      ...testEnv,
+      PROJECT_FEATURES: { [projectId]: { inquiry: {} } },
+      PROJECT_MAIL_PROVIDERS: {
+        [projectId]: {
+          apiKeyBinding: "MAIL_API_KEY_EXAMPLE",
+          ticketNumberReceipt: true,
+          discordWebhookBinding: "DISCORD_WEBHOOK_EXAMPLE",
+        },
+      },
+      DISCORD_WEBHOOK_EXAMPLE: webhook,
+    });
+    try {
+      const first = await client.createContact(contact());
+      const again = await client.createContact(contact());
+      await waitOnExecutionContext(ctx);
+      if (!first.ok) throw new Error(first.error.message);
+      expect(first.value.ticketNumber).toMatch(/^TK-\d+$/);
+      expect(first.value.receiptId).toBe(first.value.ticketNumber);
+      expect(again).toMatchObject({
+        ok: true,
+        value: { duplicate: true, receiptId: first.value.ticketNumber },
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(String(send.mock.calls[0]?.[0])).toBe(`${webhook}?wait=true`);
+      const message = JSON.parse(String(send.mock.calls[0]?.[1]?.body));
+      expect(message.allowed_mentions).toEqual({ parse: [] });
+      expect(message.content).toContain(first.value.ticketNumber);
+      expect(message.content).not.toContain(contact().email);
+      expect(message.content).not.toContain(contact().message);
+      expect(message.content).not.toContain(contact().subject);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("returns the first ticket for a retried key", async () => {
     const { client } = bind(projectApi);
     const first = await client.createContact(contact());

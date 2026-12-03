@@ -87,6 +87,13 @@ function buildLocalServices(
       },
     },
   );
+  const discordWebhook = (binding: string | undefined) => {
+    const value =
+      binding && Object.hasOwn(env, binding)
+        ? (env as unknown as Record<string, unknown>)[binding]
+        : undefined;
+    return typeof value === "string" ? value.trim() : "";
+  };
   let inbound: InboundJobs;
   const jobs = new DeliveryJobs(env.DB, async (row) => {
     if (row.kind === "inbound_email") return inbound.process(row);
@@ -103,7 +110,16 @@ function buildLocalServices(
     }
     const channel = row.kind === "notification_email" ? "email" : "push";
     const config = features(row.service_id, payload.category === "report" ? "report" : "inquiry");
-    if (!config.enabled || !(channel === "email" ? config.notifyEmail : config.notifyPush)) return;
+    if (!config.enabled) return;
+    if (row.kind === "notification_discord") {
+      const binding = delivery(row.service_id).discordWebhookBinding;
+      if (payload.category !== "inquiry" || !binding) return;
+      const webhook = discordWebhook(binding);
+      if (!webhook || !(await notifications.discordTicketCreated(payload, webhook)))
+        throw new DeliveryError("DISCORD_NOTIFICATION_FAILED");
+      return;
+    }
+    if (!(channel === "email" ? config.notifyEmail : config.notifyPush)) return;
     const outcome = await notifications.ticketCreated({
       ...payload,
       deliveryJobId: row.id,
@@ -121,6 +137,11 @@ function buildLocalServices(
       channels: {
         email: config.enabled && config.notifyEmail && ref.channels?.email !== false,
         push: config.enabled && config.notifyPush && ref.channels?.push !== false,
+        discord:
+          config.enabled &&
+          ref.category === "inquiry" &&
+          Boolean(discordWebhook(delivery(ref.appId).discordWebhookBinding)) &&
+          ref.channels?.discord !== false,
       },
     };
   };
@@ -182,6 +203,7 @@ function buildLocalServices(
 
   return {
     branding,
+    delivery,
     features,
     jobs,
     inbound,

@@ -322,6 +322,72 @@ describe("where a form receipt's subject puts the ticket number", () => {
     expect(answered).toMatchObject({ threadId, newThread: false });
   });
 
+  it("uses the ticket number for a custom receipt and keeps an existing mail reply prefix", async () => {
+    const mail = new FakeMailProvider();
+    const h = await harness({
+      receipts: true,
+      mail,
+      delivery: () => ({
+        mail,
+        ticketNumberReceipt: true,
+        inquiryReceiptNumberAt: "end",
+        inquiryReceiptTemplate: "orbit_auto_ack",
+      }),
+    });
+    const appId = await seedApp(h, "orbit");
+    expectOk(
+      (await h.reply.createTemplate(
+        {
+          key: "orbit_auto_ack",
+          name: "受付",
+          category: "acknowledgement",
+          appId,
+          subject: "お問い合わせ受付",
+          body: "受付ID: {{receiptId}}",
+          includeSignature: true,
+          isActive: true,
+          sortOrder: 0,
+        },
+        admin,
+      )) as never,
+    );
+
+    const formId = await form(h);
+    const formNumber = (await ticketFor(h, formId))?.ticket_number;
+    expect(mail.sent[0]?.subject).toBe(`お問い合わせ受付 [${formNumber}]`);
+    expect(mail.sent[0]?.text).toContain(`受付ID: ${formNumber}`);
+
+    const inbound = {
+      from: "someone@example.com",
+      to: "support@example.com",
+      subject: "Re: 相談",
+      bodyText: "お問い合わせの内容",
+      messageId: "<fresh@example.com>",
+      references: [],
+      appSlug: "orbit",
+      automated: false,
+    };
+    const { threadId } = expectOk<{ threadId: string }>(
+      (await h.support.ingestInboundEmail(inbound, mailActor)) as never,
+    );
+    await h.settled();
+    const number = (await ticketFor(h, threadId))?.ticket_number;
+    expect(mail.sent[1]?.subject).toBe(`Re: 相談 [${number}]`);
+    expect(mail.sent[1]?.text).toContain(`受付ID: ${number}`);
+
+    const reply = await h.support.ingestInboundEmail(
+      {
+        ...inbound,
+        subject: "追加で質問です",
+        bodyText: `> 受付ID: ${number}`,
+        messageId: "<reply-without-headers@example.com>",
+      },
+      mailActor,
+    );
+    expect(reply).toMatchObject({ ok: true, value: { threadId, newThread: false } });
+    expect(mail.sent).toHaveLength(2);
+  });
+
   it("keeps it first by default", async () => {
     const mail = new FakeMailProvider();
     const h = await harness({ receipts: true, mail, delivery: () => ({ mail }) });

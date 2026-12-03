@@ -3,7 +3,12 @@ export interface OperatorDeliveryJob {
   id: string;
   projectId: string;
   projectName?: string;
-  kind: "notification_email" | "notification_push" | "inbound_email" | "failure_alert";
+  kind:
+    | "notification_email"
+    | "notification_push"
+    | "notification_discord"
+    | "inbound_email"
+    | "failure_alert";
   state: "queued" | "running" | "failed" | "completed";
   attempts: number;
   lastError: string | null;

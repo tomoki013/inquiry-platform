@@ -86,7 +86,7 @@ export interface ReportSubmission {
 
 export interface ContactReceipt {
   /** The operator's number. Sequential: shows how many tickets exist, so
-   * show the person `receiptId` instead. */
+   * show the person `receiptId`, which can be this same number by project configuration. */
   ticketNumber: string | null;
   /** Opaque reference for the person who wrote in. A reply quoting
    * `受付ID: <receiptId>` from their address joins this conversation. */

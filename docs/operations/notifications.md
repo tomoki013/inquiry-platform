@@ -7,7 +7,7 @@
 ```text
 Support DB (Core D1) = 問い合わせ・通報の唯一の正本
 API gateway          = 認証・認可済みの標準 API
-Email / Web Push     = 新着の通知だけ
+Email / Web Push / Discord = 新着の通知だけ
 利用者               = 任意の画面・CLI・自動化
 ```
 
@@ -61,5 +61,9 @@ v0.8.0から配送失敗をD1に保持し、自動再試行と手動復旧を行
 `OPERATOR_TICKET_URL_TEMPLATE` は `https://operator.example.com/tickets/{ticketNumber}` のような URL template。利用者が作る運用クライアントの実際の route を指定し、`{ticketNumber}` だけを基盤が差し替える。
 
 Project が自分の管理画面を持つ場合は、seed の `mailSettings[].ticketUrlTemplate`（`app_mail_settings.ticket_url_template`、migration 0012）でその Project の通知リンクだけを差し替える。メールと Web Push の両方に効く。
+
+Discord は Project の `PROJECT_MAIL_PROVIDERS` に `discordWebhookBinding: "DISCORD_WEBHOOK_EXAMPLE"` を設定し、Core Worker の同名 Secret に非公開チャンネルの Webhook URL を登録すると有効になる。新しい問い合わせだけを対象にし、Ticket 番号・種別・Project 名・管理画面リンクを送る。Secret 登録後の新着から配送し、送信失敗は配送処理画面から追跡できる。先に migration `0024_discord_delivery_jobs.sql` を適用する。
+
+問い合わせの受付IDを Ticket 番号に揃える場合は、同じ Project のメール設定で `ticketNumberReceipt: true` を指定する。位置は `inquiryReceiptNumberAt` で選ぶ。新規のフォーム受付、一次返信、運用画面の表示に適用される。過去のメールの UUID は返信の照合に使える。
 
 具体的な値はデプロイ側の設定に置く。API gateway は通知を送らず、Core の結果を認証済み利用者へ返すだけである。
