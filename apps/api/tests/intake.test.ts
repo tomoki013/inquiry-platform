@@ -116,6 +116,39 @@ describe("Intake: contacts", () => {
     }
   });
 
+  it.each([true, "waiting_for_channel"] as const)(
+    "completes one project bot job with result %s and sends only the ticket number and job id",
+    async (outcome) => {
+      const projectId = await testEnv.DB.prepare(
+        "SELECT id FROM apps WHERE slug='prism'",
+      ).first<string>("id");
+      if (!projectId) throw new Error("missing test project");
+      const postInquiry = vi.fn(async (_ticketNumber: string, _jobId: string) => outcome);
+      const { client, ctx } = bind(projectApi, {
+        ...testEnv,
+        PROJECT_FEATURES: { [projectId]: { inquiry: {} } },
+        PROJECT_MAIL_PROVIDERS: {
+          [projectId]: {
+            apiKeyBinding: "MAIL_API_KEY_EXAMPLE",
+            discordBotBinding: "DISCORD_BOT_EXAMPLE",
+          },
+        },
+        DISCORD_BOT_EXAMPLE: { postInquiry },
+      });
+      const first = await client.createContact(contact());
+      await client.createContact(contact());
+      await waitOnExecutionContext(ctx);
+      if (!first.ok) throw new Error(first.error.message);
+      expect(postInquiry.mock.calls).toEqual([
+        [first.value.ticketNumber, expect.stringMatching(/^notify-discord-/)],
+      ]);
+      const job = await testEnv.DB.prepare("SELECT state, last_error FROM delivery_jobs WHERE id=?")
+        .bind(postInquiry.mock.calls[0]?.[1])
+        .first();
+      expect(job).toEqual({ state: "completed", last_error: null });
+    },
+  );
+
   it("returns the first ticket for a retried key", async () => {
     const { client } = bind(projectApi);
     const first = await client.createContact(contact());

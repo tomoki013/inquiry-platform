@@ -35,6 +35,10 @@ const configSchema = z.object({
     .string()
     .regex(/^DISCORD_WEBHOOK_[A-Z0-9_]+$/)
     .optional(),
+  discordBotBinding: z
+    .string()
+    .regex(/^DISCORD_BOT_[A-Z0-9_]+$/)
+    .optional(),
   inquiryReceiptNumberAt: z.enum(["start", "end"]).default("start"),
   /** Opt-in customer receipt containing only the original message body. */
   inquiryReceiptQuoteBody: z.boolean().default(false),
@@ -69,6 +73,7 @@ export interface ProjectMailDelivery {
   inquiryReceiptQuoteBody?: boolean;
   ticketNumberReceipt?: boolean;
   discordWebhookBinding?: string;
+  discordBotBinding?: string;
   inquiryReceiptNumberAt?: "start" | "end";
   requireVerifiedReplyParent?: boolean;
   inquiryReceiptCopyToNotification?: boolean;
@@ -119,6 +124,7 @@ export function projectMailResolver(
       inquiryReceiptQuoteBody: parsed.success && parsed.data.inquiryReceiptQuoteBody,
       ticketNumberReceipt: parsed.success && parsed.data.ticketNumberReceipt,
       discordWebhookBinding: parsed.success ? parsed.data.discordWebhookBinding : undefined,
+      discordBotBinding: parsed.success ? parsed.data.discordBotBinding : undefined,
       inquiryReceiptNumberAt: parsed.success ? parsed.data.inquiryReceiptNumberAt : "start",
       requireVerifiedReplyParent: parsed.success && parsed.data.requireVerifiedReplyParent,
       inquiryReceiptCopyToNotification:
