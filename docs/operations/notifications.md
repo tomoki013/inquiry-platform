@@ -64,6 +64,10 @@ Project が自分の管理画面を持つ場合は、seed の `mailSettings[].ti
 
 Discord は Project の `PROJECT_MAIL_PROVIDERS` に `discordWebhookBinding: "DISCORD_WEBHOOK_EXAMPLE"` を設定し、Core Worker の同名 Secret に非公開チャンネルの Webhook URL を登録すると有効になる。新しい問い合わせだけを対象にし、Ticket 番号・種別・Project 名・管理画面リンクを送る。Secret 登録後の新着から配送し、送信失敗は配送処理画面から追跡できる。先に migration `0024_discord_delivery_jobs.sql` を適用する。
 
+既存の Discord Bot を使う Project は、代わりに `discordBotBinding: "DISCORD_BOT_EXAMPLE"` と同名の private Service Binding を設定できる。受信側の `postInquiry(ticketNumber, jobId)` は、投稿成功時に `true`、投稿先チャンネルが準備中の場合に `"waiting_for_channel"`、配送失敗時に `false` を返す。チャンネル準備中の配送ジョブは完了扱いにして、開設後は新着分から送る。Bot 側で Ticket 番号から管理画面リンクを組み立て、ジョブ ID を再試行時の重複防止に使う。同じ Project に両方を設定したときは Bot を使う。
+
+集計用の `InquiryOperations` は `props: { project: "example" }` で指定された Project の未受付件数を返す。対象はフォームとメールの `NEW`・`TRIAGE`。件数の取得はチケットの更新を伴わない。
+
 問い合わせの受付IDを Ticket 番号に揃える場合は、同じ Project のメール設定で `ticketNumberReceipt: true` を指定する。位置は `inquiryReceiptNumberAt` で選ぶ。新規のフォーム受付、一次返信、運用画面の表示に適用される。過去のメールの UUID は返信の照合に使える。
 
 具体的な値はデプロイ側の設定に置く。API gateway は通知を送らず、Core の結果を認証済み利用者へ返すだけである。

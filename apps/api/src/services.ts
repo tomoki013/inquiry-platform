@@ -13,6 +13,7 @@ import { DashboardService } from "./domain/dashboard-service";
 import { DeliveryError, DeliveryJobs } from "./domain/delivery-jobs";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
+import { postDiscordNotification } from "./domain/notification-discord";
 import { NotificationService, type TicketCreatedRef } from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
 import { ReportService } from "./domain/report-service";
@@ -27,6 +28,10 @@ import { projectFeatures } from "./project-features";
 import { projectMailResolver, projectSupportAddresses } from "./project-mail";
 import { aggregateDatabase, ProjectRegistry } from "./storage/database";
 import { namespacedSupportKey } from "./storage/files";
+
+type DiscordBot = {
+  postInquiry(ticketNumber: string, jobId: string): Promise<boolean | "waiting_for_channel">;
+};
 
 // Wiring: every service the entrypoints use, built from the environment.
 /**
@@ -86,12 +91,18 @@ function buildLocalServices(
       },
     },
   );
+  const bindings = env as unknown as Record<string, unknown>;
   const discordWebhook = (binding: string | undefined) => {
-    const value =
-      binding && Object.hasOwn(env, binding)
-        ? (env as unknown as Record<string, unknown>)[binding]
-        : undefined;
+    const value = binding && Object.hasOwn(bindings, binding) ? bindings[binding] : undefined;
     return typeof value === "string" ? value.trim() : "";
+  };
+  const discordBot = (binding: string): DiscordBot | undefined => {
+    const value = Object.hasOwn(bindings, binding) ? bindings[binding] : undefined;
+    return value &&
+      typeof value === "object" &&
+      typeof (value as Partial<DiscordBot>).postInquiry === "function"
+      ? (value as DiscordBot)
+      : undefined;
   };
   let inbound: InboundJobs;
   const jobs = new DeliveryJobs(env.DB, async (row) => {
@@ -111,11 +122,18 @@ function buildLocalServices(
     const config = features(row.service_id, payload.category === "report" ? "report" : "inquiry");
     if (!config.enabled) return;
     if (row.kind === "notification_discord") {
-      const binding = delivery(row.service_id).discordWebhookBinding;
-      if (payload.category !== "inquiry" || !binding) return;
-      const webhook = discordWebhook(binding);
-      if (!webhook || !(await notifications.discordTicketCreated(payload, webhook)))
-        throw new DeliveryError("DISCORD_NOTIFICATION_FAILED");
+      const { discordBotBinding, discordWebhookBinding } = delivery(row.service_id);
+      if (payload.category !== "inquiry" || (!discordBotBinding && !discordWebhookBinding)) return;
+      const bot = discordBotBinding ? discordBot(discordBotBinding) : undefined;
+      const webhook = discordWebhook(discordWebhookBinding);
+      const sent = await notifications.discordTicketCreated(payload, async (notice) => {
+        if (discordBotBinding) {
+          const result = await bot?.postInquiry(notice.ticketNumber, row.id);
+          return result === true || result === "waiting_for_channel";
+        }
+        return Boolean(webhook) && postDiscordNotification(webhook, notice);
+      });
+      if (!sent) throw new DeliveryError("DISCORD_NOTIFICATION_FAILED");
       return;
     }
     if (!(channel === "email" ? config.notifyEmail : config.notifyPush)) return;
@@ -131,6 +149,7 @@ function buildLocalServices(
   });
   const withChannels = (ref: TicketCreatedRef): TicketCreatedRef => {
     const config = features(ref.appId, ref.category === "report" ? "report" : "inquiry");
+    const { discordBotBinding, discordWebhookBinding } = delivery(ref.appId);
     return {
       ...ref,
       channels: {
@@ -139,7 +158,7 @@ function buildLocalServices(
         discord:
           config.enabled &&
           ref.category === "inquiry" &&
-          Boolean(discordWebhook(delivery(ref.appId).discordWebhookBinding)) &&
+          Boolean(discordBotBinding || discordWebhook(discordWebhookBinding)) &&
           ref.channels?.discord !== false,
       },
     };

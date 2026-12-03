@@ -27,7 +27,6 @@ import type {
 import type { AuditRepository } from "../db/audit";
 import type { DeliverableSubscription, NotificationRepository } from "../db/notifications";
 import { internalFailure, notFound, validationFailure } from "./failures";
-import { postDiscordNotification } from "./notification-discord";
 
 /**
  * What a ticket-creating service hands the notifier: an id and a kind.
@@ -195,12 +194,14 @@ export class NotificationService {
     return outcome;
   }
 
-  async discordTicketCreated(ref: TicketCreatedRef, webhook: string): Promise<boolean> {
+  async discordTicketCreated(
+    ref: TicketCreatedRef,
+    send: (notice: PushPayload) => Promise<boolean>,
+  ): Promise<boolean> {
     const event = await this.eventFor(ref);
     if (!event) return true;
     const { ticketUrlTemplate = this.config.ticketUrlTemplate } = await this.resolved(event);
-    const notice = renderPushPayload(event, ticketUrlTemplate);
-    return postDiscordNotification(webhook, notice);
+    return send(renderPushPayload(event, ticketUrlTemplate));
   }
 
   private async eventFor(ref: TicketCreatedRef): Promise<TicketNotificationEvent | null> {

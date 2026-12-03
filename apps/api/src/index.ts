@@ -800,6 +800,7 @@ async function stream(
   });
 }
 
+export { InquiryOperations } from "./inquiry-operations";
 export { Intake } from "./intake";
 export { ProjectOperator } from "./project-operator";
 export { AdminCore, sha256Hex };
