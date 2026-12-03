@@ -250,7 +250,9 @@ export interface TicketDashboard {
 }
 const id = z.string().min(1).max(200);
 const text = z.string().trim().max(4000).nullable();
+export const ticketDomainSchema = z.enum(["inquiry", "report"]);
 export const ticketListSchema = z.object({
+  domain: ticketDomainSchema.optional(),
   queue: z.enum(["OPEN", "UNACKNOWLEDGED", "URGENT", "SLA_RISK"]).optional(),
   status: z.enum(ticketStatuses).optional(),
   priority: z.enum(ticketPriorities).optional(),

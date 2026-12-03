@@ -216,7 +216,7 @@ export class SupportRepository {
     messageId: string,
     threadId: string,
     subject: string | undefined,
-    options: { conversation?: string } = {},
+    options: { conversation?: string; lastOutboundId?: string } = {},
   ): D1PreparedStatement[] {
     return [
       ...(subject
@@ -229,11 +229,29 @@ export class SupportRepository {
       ...(options.conversation
         ? [
             this.db
-              .prepare("UPDATE support_threads SET mail_subject = ? WHERE id = ?")
-              .bind(privateText(this.db, options.conversation), threadId),
+              .prepare(
+                "UPDATE support_threads SET mail_subject = ? WHERE id = ?" +
+                  (options.lastOutboundId
+                    ? " AND ? = (SELECT id FROM support_messages WHERE thread_id = ? AND direction = 'outbound' ORDER BY rowid DESC LIMIT 1)"
+                    : ""),
+              )
+              .bind(
+                privateText(this.db, options.conversation),
+                threadId,
+                ...(options.lastOutboundId ? [options.lastOutboundId, threadId] : []),
+              ),
           ]
         : []),
     ];
+  }
+
+  lastOutboundSubject(threadId: string): Promise<{ id: string; subject: string | null } | null> {
+    return this.db
+      .prepare(
+        "SELECT m.id, tm.subject FROM support_messages m LEFT JOIN ticket_messages tm ON tm.legacy_message_id=m.id WHERE m.thread_id=? AND m.direction='outbound' ORDER BY m.rowid DESC LIMIT 1",
+      )
+      .bind(threadId)
+      .first<{ id: string; subject: string | null }>();
   }
 
   /**

@@ -16,11 +16,10 @@ import { ModerationRegistry } from "./domain/moderation";
 import { NotificationService, type TicketCreatedRef } from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
 import { ReportService } from "./domain/report-service";
-import { findReportReplyThread } from "./domain/report-threading";
 import type { Scope } from "./domain/scope";
 import { SupportService } from "./domain/support-service";
 import { TicketService } from "./domain/ticket-service";
-import { findReceiptReplyThread, findTicketReplyThread } from "./domain/ticket-threading";
+import { findInboundReplyThread } from "./domain/ticket-threading";
 import type { AdminCoreEnv } from "./env";
 import { privateCipher, privateDatabase } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
@@ -174,6 +173,7 @@ function buildLocalServices(
       const sender = address.trim().toLowerCase();
       return own.some((candidate) => candidate?.trim().toLowerCase() === sender);
     },
+    (appId) => delivery(appId).ticketNumberReceipt === true,
   );
 
   inbound = new InboundJobs(
@@ -317,10 +317,11 @@ export function buildServices(
       subject: input.subject ?? "",
       bodyText: input.bodyText ?? "",
     };
-    const thread =
-      (await findReportReplyThread(db, reply)) ??
-      (await findReceiptReplyThread(db, reply)) ??
-      (await findTicketReplyThread(db, reply));
+    const thread = await findInboundReplyThread(
+      db,
+      reply,
+      (appId) => base.delivery(appId).ticketNumberReceipt === true,
+    );
     return thread ? registry.forRecord("thread", thread, await scope) : registry.forSlug(undefined);
   };
 

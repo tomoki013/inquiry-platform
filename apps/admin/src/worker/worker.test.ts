@@ -386,6 +386,22 @@ describe("Ticket RPC boundary", () => {
     expect(response.status).toBe(200);
     expect(listTickets).toHaveBeenCalledOnce();
   });
+
+  it("requires moderation read permission and fixes the report domain for the report list", async () => {
+    const listTickets = vi.fn(async () => ({ ok: true, value: { items: [], total: 0 } }));
+    const bindings = env({ ENVIRONMENT: "local", DEV_ADMIN_EMAIL: "dev@example.com" });
+    bindings.ADMIN_CORE = { listTickets } as unknown as AdminWebEnv["ADMIN_CORE"];
+    const request = get("/api/reports/tickets?domain=inquiry&type=INQUIRY&limit=1");
+    const app = createApp();
+    expect(
+      (await app.fetch(request, { ...bindings, DEFAULT_ADMIN_ROLE: "support" }, ctx)).status,
+    ).toBe(403);
+    expect(listTickets).not.toHaveBeenCalled();
+    expect(
+      (await app.fetch(request, { ...bindings, DEFAULT_ADMIN_ROLE: "moderator" }, ctx)).status,
+    ).toBe(200);
+    expect(listTickets).toHaveBeenCalledWith({ domain: "report", type: "REPORT", limit: "1" });
+  });
 });
 
 describe("API-only gateway and push", () => {

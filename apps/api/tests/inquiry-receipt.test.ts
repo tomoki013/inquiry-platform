@@ -378,7 +378,7 @@ describe("where a form receipt's subject puts the ticket number", () => {
     const reply = await h.support.ingestInboundEmail(
       {
         ...inbound,
-        subject: "追加で質問です",
+        subject: `追加で質問です [${formNumber}]`,
         bodyText: `> 受付ID: ${number}`,
         messageId: "<reply-without-headers@example.com>",
       },
@@ -386,6 +386,47 @@ describe("where a form receipt's subject puts the ticket number", () => {
     );
     expect(reply).toMatchObject({ ok: true, value: { threadId, newThread: false } });
     expect(mail.sent).toHaveLength(2);
+    if (!reply.ok) throw new Error("Missing received reply");
+    expect(
+      await h.db
+        .prepare("SELECT subject FROM ticket_messages WHERE id=?")
+        .bind(reply.value.messageId)
+        .first("subject"),
+    ).toBe(`Re: 相談 [${number}]`);
+
+    const operatorSubject = "運営が変更した件名";
+    expectOk(
+      await h.reply.send(
+        { threadId, bodyText: "ご案内です", idempotencyKey: "edited-subject" },
+        admin,
+        { overrides: { subject: operatorSubject } },
+      ),
+    );
+    expect(mail.sent[2]?.subject).toBe(operatorSubject);
+    const noSubject = await h.support.ingestInboundEmail(
+      {
+        ...inbound,
+        subject: "",
+        bodyText: `> 受付ID: ${number}`,
+        messageId: "<blank-subject@example.com>",
+      },
+      mailActor,
+    );
+    if (!noSubject.ok) throw new Error("Missing received reply");
+    expect(noSubject.value.threadId).toBe(threadId);
+    expect(
+      await h.db
+        .prepare("SELECT subject FROM ticket_messages WHERE id=?")
+        .bind(noSubject.value.messageId)
+        .first("subject"),
+    ).toBe(`Re: ${operatorSubject}`);
+    expectOk(
+      await h.reply.send(
+        { threadId, bodyText: "続報です", idempotencyKey: "another-reply" },
+        admin,
+      ),
+    );
+    expect(mail.sent[3]?.subject).toBe(`Re: ${operatorSubject}`);
   });
 
   it("keeps it first by default", async () => {

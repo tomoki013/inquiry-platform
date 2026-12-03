@@ -298,6 +298,43 @@ describe("Ticket operations", () => {
       value(await tickets.detail(a.id)).timeline.filter((x) => x.kind === "message"),
     ).toHaveLength(1);
   });
+
+  it("separates lists and dashboards by domain when requested and preserves the combined queue", async () => {
+    const { tickets, ticket, h } = await setup();
+    const report = value(
+      await h.reports.create(
+        {
+          appSlug: "orbit",
+          externalReportId: "separate-report",
+          contentType: "wish",
+          reasonCode: "spam",
+        },
+        appActor,
+      ),
+    );
+    const reportTicket = value(await tickets.source("report", report.reportId)).id;
+    const number = value(await tickets.detail(reportTicket)).ticket.ticket_number;
+    expect(value(await tickets.list({ limit: 1 })).total).toBe(2);
+    expect(value(await tickets.list({ query: number })).total).toBe(1);
+    expect(value(await tickets.list({ domain: "inquiry", query: number })).total).toBe(0);
+    expect(value(await tickets.list({ domain: "inquiry" }))).toMatchObject({
+      items: [{ id: ticket.id }],
+      total: 1,
+    });
+    expect(value(await tickets.list({ domain: "report", query: number }))).toMatchObject({
+      items: [{ id: reportTicket }],
+      total: 1,
+    });
+    expect(value(await tickets.dashboard()).open).toBe(2);
+    expect(value(await tickets.dashboard(undefined, "inquiry"))).toMatchObject({
+      open: 1,
+      priorityQueue: [{ id: ticket.id }],
+    });
+    expect(value(await tickets.dashboard(undefined, "report"))).toMatchObject({
+      open: 1,
+      priorityQueue: [{ id: reportTicket }],
+    });
+  });
 });
 
 it("routes replies after a merge to the target while retaining the source history", async () => {

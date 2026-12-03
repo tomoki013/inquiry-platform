@@ -100,7 +100,7 @@ export interface AdminCoreApi {
   mergeTickets(input: unknown, actor: ActorRef): Promise<Result<TicketDetail>>;
   ticketMasters(): Promise<Result<TicketMasters>>;
   saveTicketMaster(input: unknown, actor: ActorRef): Promise<Result<TicketMasters>>;
-  ticketDashboard(): Promise<Result<TicketDashboard>>;
+  ticketDashboard(domain?: unknown): Promise<Result<TicketDashboard>>;
 
   prepareReportDecision(input: unknown, actor: ActorRef): Promise<Result<ModerationProposal>>;
   completeReportDecision(input: unknown, actor: ActorRef): Promise<Result<ReportDetail>>;

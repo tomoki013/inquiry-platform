@@ -1,3 +1,8 @@
+import { findReportReplyThread } from "./report-threading";
+
+type ReplyReference = { from: string; subject: string; bodyText: string; appId?: string };
+type NumberedReceipt = (appId: string | undefined) => boolean;
+
 /**
  * A reply that lost its threading headers still belongs to its ticket when it
  * names the ticket number and comes from the address that opened it.
@@ -27,23 +32,29 @@ export function ticketNumbersFromReply(subject: string, body: string): string[] 
   return [...new Set(found.map((m) => (m[1] ?? "").toUpperCase()).filter(Boolean))];
 }
 
-export async function findTicketReplyThread(
+async function findTicketReplyThread(
   db: D1Database,
-  input: { from: string; subject: string; bodyText: string; appId?: string },
+  input: ReplyReference,
+  quotedNumberedReceipt?: NumberedReceipt,
 ): Promise<string | null> {
   const numbers = ticketNumbersFromReply(input.subject, input.bodyText);
   if (numbers.length !== 1) return null;
   const rows = await db
-    .prepare(`SELECT th.id, th.app_id, th.requester_email FROM tickets t
+    .prepare(`SELECT th.id, th.app_id, th.requester_email, t.type FROM tickets t
     JOIN ticket_sources s ON s.ticket_id = t.id AND s.source_type = 'support'
     JOIN support_threads th ON th.id = s.source_id
     WHERE t.ticket_number = ? AND t.merged_into IS NULL LIMIT 64`)
     .bind(numbers[0])
-    .all<{ id: string; app_id: string | null; requester_email: string }>();
+    .all<{ id: string; app_id: string | null; requester_email: string; type: string }>();
   const sender = input.from.trim().toLowerCase();
   const matches = [];
   for (const row of rows.results) {
     if (input.appId && row.app_id !== input.appId) continue;
+    if (
+      quotedNumberedReceipt &&
+      (row.type === "REPORT" || !quotedNumberedReceipt(row.app_id ?? undefined))
+    )
+      continue;
     if (row.requester_email.trim().toLowerCase() === sender) {
       matches.push(row);
       continue;
@@ -106,6 +117,22 @@ export async function findReceiptReplyThread(
   )
     return null;
   return row.id;
+}
+
+/** Prefer the receipt number quoted in the body over a subject edit where
+ * numbered receipts are enabled. Other mail keeps the existing fallback order. */
+export async function findInboundReplyThread(
+  db: D1Database,
+  input: ReplyReference,
+  numberedReceipt?: NumberedReceipt,
+): Promise<string | null> {
+  return (
+    (numberedReceipt &&
+      (await findTicketReplyThread(db, { ...input, subject: "" }, numberedReceipt))) ??
+    (await findReportReplyThread(db, input)) ??
+    (await findReceiptReplyThread(db, input)) ??
+    (await findTicketReplyThread(db, input))
+  );
 }
 
 /**
