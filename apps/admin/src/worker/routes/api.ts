@@ -45,7 +45,14 @@ export function registerApiRoutes(app: AdminApi): void {
   app.post("/api/tickets/masters", async (c) =>
     respond(c, await c.get("core").saveTicketMaster(await body(c), actor(c))),
   );
-  app.get("/api/tickets/dashboard", async (c) => respond(c, await c.get("core").ticketDashboard()));
+  app.get("/api/tickets/dashboard", async (c) => {
+    const domain = c.req.query("domain");
+    const core = c.get("core");
+    return respond(
+      c,
+      domain === undefined ? await core.ticketDashboard() : await core.ticketDashboard(domain),
+    );
+  });
   app.get("/api/tickets/source/:kind/:id", async (c) =>
     respond(c, await c.get("core").ticketSource(c.req.param("kind"), c.req.param("id"))),
   );
@@ -181,6 +188,12 @@ export function registerApiRoutes(app: AdminApi): void {
     ),
   );
 
+  app.get("/api/reports/tickets", async (c) =>
+    respond(
+      c,
+      await c.get("core").listTickets({ ...c.req.query(), domain: "report", type: "REPORT" }),
+    ),
+  );
   app.get("/api/reports/:id", async (c) =>
     respond(c, await c.get("core").getReport(c.req.param("id"))),
   );

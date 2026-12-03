@@ -61,6 +61,7 @@ All `/api/tickets/*` endpoints are on the API gateway behind Access, including m
 | Method / path | Purpose |
 | --- | --- |
 | GET /api/tickets | Filters/search, count and bounded page; no message bodies |
+| GET /api/reports/tickets | Report ticket list with filters, count and pagination; requires moderation read permission |
 | POST /api/tickets | Internal ticket creation |
 | GET /api/tickets/:id | Ticket plus a 50-item timeline page |
 | PATCH /api/tickets/:id | Validated changes with expected revision |
@@ -70,6 +71,8 @@ All `/api/tickets/*` endpoints are on the API gateway behind Access, including m
 | POST /api/tickets/:id/merge | Merge with both expected revisions |
 | GET /api/tickets/dashboard | Operations counts and queues |
 | GET / POST /api/tickets/masters | Master data and SLA settings |
+
+The legacy list and dashboard cover both domains by default. Pass `domain=inquiry` for inquiries and incidents, or `domain=report` for reports. The filter applies to search, totals and pagination. Existing Project Operator callers can select reports with `listTickets({ sources: ["report"] })`.
 
 The existing support reply/draft/template and authenticated attachment routes remain as the mail/evidence transport. Legacy lifecycle mutation routes return 409 so they cannot bypass the Ticket service. There is no ticket/event/message delete API. Notes are written by a service that has no mail provider. Important service failures emit structured `admin_core.error` logs with operation scope; validation/conflict failures have explicit API error codes.
 

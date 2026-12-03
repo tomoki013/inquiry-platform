@@ -15,6 +15,7 @@ import {
   newId,
   nowIso,
   ok,
+  replySubject,
   replySupportInputSchema,
   setSupportStatusInputSchema,
 } from "@inquiry-platform/core";
@@ -24,13 +25,8 @@ import type { SupportRepository } from "../db/support";
 import type { ProjectFeatures } from "../project-features";
 import { internalFailure, notFound, validationFailure } from "./failures";
 import type { NotificationHook } from "./notification-service";
-import { findReportReplyThread } from "./report-threading";
 import { Scope } from "./scope";
-import {
-  findReceiptReplyThread,
-  findTicketReplyThread,
-  keepingReferences,
-} from "./ticket-threading";
+import { findInboundReplyThread, keepingReferences } from "./ticket-threading";
 
 /**
  * Support threads, messages and internal notes.
@@ -68,6 +64,7 @@ export class SupportService {
      * writing in.
      */
     private readonly ownSender?: (address: string, appId: string | undefined) => Promise<boolean>,
+    private readonly numberedReceipt?: (appId: string | undefined) => boolean,
   ) {}
 
   private async featureProject(appId: string | undefined) {
@@ -121,9 +118,7 @@ export class SupportService {
         return fail("FORBIDDEN", "このサービス自身のアドレスから届いたメールは取り込みません。");
       const existingThreadId =
         (await this.support.findThreadByHeaders(input.inReplyTo, input.references)) ??
-        (await findReportReplyThread(this.db, input)) ??
-        (await findReceiptReplyThread(this.db, { ...input, ...(appId ? { appId } : {}) })) ??
-        (await findTicketReplyThread(this.db, { ...input, ...(appId ? { appId } : {}) }));
+        (await findInboundReplyThread(this.db, { ...input, appId }, this.numberedReceipt));
 
       const threadId = existingThreadId ?? newId();
       const messageId = newId();
@@ -141,6 +136,11 @@ export class SupportService {
       if (!existingThreadId && config?.newFromEmail === false)
         return fail("FORBIDDEN", "メールからの新規問い合わせ受付は無効です。");
 
+      const sent =
+        existing && !existing.report_id && this.numberedReceipt?.(existing.app_id ?? undefined)
+          ? await this.support.lastOutboundSubject(threadId)
+          : null;
+      const restored = sent?.subject;
       if (!existingThreadId) {
         statements.push(
           this.support.insertThreadStatement({
@@ -174,11 +174,18 @@ export class SupportService {
           at,
         }),
         this.support.touchThreadStatement(threadId, "inbound", at),
-        ...this.support.mailSubjectStatements(messageId, threadId, received, {
-          // A new mail inquiry's subject is the thread's own, which a reply
-          // already echoes; only a mail into a conversation moves it on.
-          conversation: existing ? conversationSubject(received, existing.mail_subject) : undefined,
-        }),
+        ...this.support.mailSubjectStatements(
+          messageId,
+          threadId,
+          restored ? replySubject(restored) : received,
+          {
+            conversation:
+              restored ??
+              (existing ? conversationSubject(received, existing.mail_subject) : undefined),
+            // A newer operator reply can commit while this mail is being ingested.
+            lastOutboundId: restored ? sent?.id : undefined,
+          },
+        ),
         this.audit.statement({
           actor,
           action: "support.received",

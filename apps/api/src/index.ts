@@ -28,6 +28,7 @@ import {
   listAuditInputSchema,
   newId,
   ok,
+  ticketDomainSchema,
 } from "@inquiry-platform/core";
 import { dispositionFor, FileStore } from "./db/files";
 import { ReportRepository } from "./db/reports";
@@ -198,9 +199,11 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   saveTicketMaster(input: unknown, actor: ActorRef) {
     return this.unscoped(() => this.tickets.saveMaster(input, actor));
   }
-  async ticketDashboard() {
+  async ticketDashboard(domain?: unknown) {
     if (this.env.ENABLE_DASHBOARD === "false") return fail("FORBIDDEN", "集計機能は無効です。");
-    return this.tickets.dashboard(await this.scope());
+    const parsed = ticketDomainSchema.optional().safeParse(domain);
+    if (!parsed.success) return validationFailure(parsed.error);
+    return this.tickets.dashboard(await this.scope(), parsed.data);
   }
 
   prepareReportDecision(input: unknown, actor: ActorRef) {

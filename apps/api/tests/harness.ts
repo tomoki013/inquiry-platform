@@ -311,6 +311,7 @@ export async function harness(
       ["support@example.com", options.delivery?.(appId).supportEmail]
         .filter(Boolean)
         .includes(address.trim().toLowerCase()),
+    (appId) => options.delivery?.(appId).ticketNumberReceipt === true,
   );
 
   replyService = new ReplyService(

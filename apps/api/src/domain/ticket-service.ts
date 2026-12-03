@@ -11,6 +11,7 @@ import {
   type TicketDashboard,
   type TicketDetail,
   type TicketEvent,
+  type TicketListInput,
   type TicketMaster,
   type TicketMasters,
   type TicketMessage,
@@ -66,6 +67,14 @@ const SELECT = `SELECT t.*,s.name AS service_name,CASE WHEN t.type='REPORT' OR t
       ELSE COALESCE((SELECT st.source FROM ticket_sources ts JOIN support_threads st ON st.id=ts.source_id WHERE ts.ticket_id=t.id AND ts.source_type='support' LIMIT 1), 'internal') END AS operator_source,
  (SELECT COALESCE(st.mail_subject, CASE WHEN st.source='email' THEN st.subject END) FROM support_threads st WHERE st.id=COALESCE((SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' AND source_id=t.id),(SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' LIMIT 1))) AS mail_subject
  FROM tickets t JOIN services s ON s.id=t.service_id`;
+
+function domainCondition(domain: TicketListInput["domain"]): string | undefined {
+  return domain === "report"
+    ? "type='REPORT'"
+    : domain === "inquiry"
+      ? "type<>'REPORT'"
+      : undefined;
+}
 
 /** Operations only. No mail provider: notes cannot send mail. */
 export class TicketService {
@@ -131,6 +140,8 @@ export class TicketService {
       at = nowIso(),
       where: string[] = [parsed.data.query ? "1=1" : "merged_into IS NULL"],
       values: unknown[] = [];
+    const domain = domainCondition(input.domain);
+    if (domain) where.push(domain);
     const scoped = scope.where("service_id");
     if (scoped) {
       where.push(scoped.sql);
@@ -764,11 +775,15 @@ export class TicketService {
       return internalFailure("ticket.merge", e);
     }
   }
-  async dashboard(scope: Scope = Scope.all): Promise<Result<TicketDashboard>> {
+  async dashboard(
+    scope: Scope = Scope.all,
+    selectedDomain?: TicketListInput["domain"],
+  ): Promise<Result<TicketDashboard>> {
     try {
       const scoped = scope.where("service_id");
+      const domain = domainCondition(selectedDomain);
       const at = nowIso(),
-        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED')${scoped ? ` AND ${scoped.sql}` : ""}`,
+        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED')${domain ? ` AND ${domain}` : ""}${scoped ? ` AND ${scoped.sql}` : ""}`,
         only = scoped?.values ?? [];
       const counts = await this.db
         .prepare(
