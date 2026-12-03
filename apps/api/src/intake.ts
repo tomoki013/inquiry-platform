@@ -140,8 +140,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       const protection = verified.value;
       if (protection?.sourceId)
         return ok({
-          ...(await this.receipt("support", protection.sourceId)),
-          receiptId: protection.sourceId,
+          ...(await this.contactReceipt(projectId, protection.sourceId)),
           duplicate: true,
         });
       const projectDb = await this.services.registry.forSlug(projectSlug);
@@ -158,8 +157,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
         return {
           ok: true,
           value: {
-            ...(await this.receipt("support", existing.value.id)),
-            receiptId: existing.value.id,
+            ...(await this.contactReceipt(projectId, existing.value.id)),
             duplicate: true,
           },
         };
@@ -195,8 +193,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
               ? taken
               : created;
         return ok({
-          ...(await this.receipt("support", stored.value)),
-          receiptId: stored.value,
+          ...(await this.contactReceipt(projectId, stored.value)),
           duplicate: pendingId !== stored.value,
         });
       }
@@ -204,8 +201,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       return {
         ok: true,
         value: {
-          ...(await this.receipt("support", created.value.id)),
-          receiptId: created.value.id,
+          ...(await this.contactReceipt(projectId, created.value.id)),
           duplicate: false,
         },
       };
@@ -315,6 +311,16 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
     // Another project's report answers exactly like a missing one.
     if (!row || !grant.projects.includes(row.app_slug)) return json({ error: "NOT_FOUND" }, 404);
     return await putReportEvidence(this.env, reportId, request);
+  }
+
+  private async contactReceipt(projectId: string, threadId: string) {
+    const receipt = await this.receipt("support", threadId);
+    return {
+      ...receipt,
+      receiptId: this.services.delivery(projectId).ticketNumberReceipt
+        ? (receipt.ticketNumber ?? threadId)
+        : threadId,
+    };
   }
 
   private async receipt(

@@ -34,7 +34,7 @@ import { internalFailure, notFound, validationFailure } from "./failures";
 import { sha256Hex } from "./identity";
 import type { SupportService } from "./support-service";
 import { TicketService } from "./ticket-service";
-import { keepingReferences } from "./ticket-threading";
+import { keepingReferences, ticketNumbersFromReply } from "./ticket-threading";
 
 /**
  * Web-form threads from the last day still owed a receipt: nobody has written
@@ -87,9 +87,16 @@ function receiptSubject(
   number: string | undefined,
   at: "start" | "end" | undefined,
 ): string {
-  const text = `お問い合わせを受け付けました: ${subject}`;
-  if (!number) return text;
-  return at === "end" ? `${text} [${number}]` : `[${number}] ${text}`;
+  return withReceiptNumber(`お問い合わせを受け付けました: ${subject}`, number, at);
+}
+
+function withReceiptNumber(
+  subject: string,
+  number: string | undefined,
+  at: "start" | "end" | undefined,
+): string {
+  if (!number || ticketNumbersFromReply(subject, "").includes(number)) return subject;
+  return at === "end" ? `${subject} [${number}]` : `[${number}] ${subject}`;
 }
 
 export interface ReplyAddresses {
@@ -413,6 +420,10 @@ export class ReplyService {
         .bind(threadId)
         .first<{ ticket_number: string }>();
       const number = ticket?.ticket_number;
+      if (route?.ticketNumberReceipt && !number) {
+        throw new Error("inquiry_receipt_ticket_number_missing");
+      }
+      const receiptId = route?.ticketNumberReceipt && number ? number : threadId;
       const numberLine = number ? `受付番号: ${number}` : "";
       const projectReceipt =
         features?.templates === false
@@ -421,6 +432,7 @@ export class ReplyService {
               thread,
               number,
               settings.inquiryReceiptTemplate ?? route?.inquiryReceiptTemplate,
+              receiptId,
             );
       const body =
         projectReceipt?.body ??
@@ -456,13 +468,24 @@ export class ReplyService {
           // conversation's, and the number in it keeps replies threaded. A
           // project's template may name its own subject (replies then thread
           // by Message-ID and a quoted `受付ID:` line).
-          ...(thread.source === "web_form" || route?.inquiryReceiptCopyToNotification
+          ...(route?.ticketNumberReceipt
             ? {
-                subject:
-                  projectReceipt?.subject ??
-                  receiptSubject(thread.subject, number, route?.inquiryReceiptNumberAt),
+                subject: withReceiptNumber(
+                  (thread.source === "email"
+                    ? this.replySubjectOf(thread)
+                    : projectReceipt?.subject) ??
+                    receiptSubject(thread.subject, undefined, undefined),
+                  number,
+                  route?.inquiryReceiptNumberAt,
+                ),
               }
-            : {}),
+            : thread.source === "web_form" || route?.inquiryReceiptCopyToNotification
+              ? {
+                  subject:
+                    projectReceipt?.subject ??
+                    receiptSubject(thread.subject, number, route?.inquiryReceiptNumberAt),
+                }
+              : {}),
         },
       );
       if (!sent.ok) internalFailure("reply.sendInquiryReceipt", new Error(sent.error.code));
@@ -522,14 +545,14 @@ export class ReplyService {
    * The project's own receipt wording: the first usable template of `key`
    * (the project's setting), `inquiry_receipt_<slug>`, `inquiry_receipt`.
    * Besides the usual variables it fills `{{ticketNumber}}` and
-   * `{{receiptId}}` (the conversation's opaque ID, which a reply quoting a
-   * `受付ID:` line is filed under). Its subject, when it has one, is used for
+   * `{{receiptId}}` (the reference shown to the requester). Its subject, when it has one, is used for
    * a form's receipt. Null when no template renders completely.
    */
   private async inquiryReceiptTemplate(
     thread: { id: string; app_id: string | null; requester_name: string | null },
     ticketNumber: string | undefined,
     key: string | undefined,
+    receiptId: string,
   ): Promise<{ body: string; subject?: string } | null> {
     const appId = thread.app_id ?? undefined;
     const app = appId ? await this.apps.findById(appId) : null;
@@ -546,7 +569,7 @@ export class ReplyService {
     const fill = (text: string) =>
       renderTemplate(text, values)
         .replace(/\{\{\s*ticketNumber\s*\}\}/g, ticketNumber ?? "{{ticketNumber}}")
-        .replace(/\{\{\s*receiptId\s*\}\}/g, thread.id);
+        .replace(/\{\{\s*receiptId\s*\}\}/g, receiptId);
     for (const candidate of new Set(keys)) {
       const template = await this.templates.findByKey(candidate);
       if (!template?.isActive || (template.appId && template.appId !== appId)) continue;
@@ -902,7 +925,10 @@ export class ReplyService {
       // platform's carried (ticket number, receipt or report ID): they are what
       // file a reply that lost its headers (`ticket-threading.ts`).
       const subject = overriddenSubject
-        ? keepingReferences(overriddenSubject, platformSubject)
+        ? !thread.report_id &&
+          this.addresses.delivery?.(thread.app_id ?? undefined).ticketNumberReceipt
+          ? overriddenSubject
+          : keepingReferences(overriddenSubject, platformSubject)
         : platformSubject;
 
       const includeSignature =

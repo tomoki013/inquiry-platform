@@ -44,6 +44,7 @@ export function jobView(row: JobRow): OperatorDeliveryJob {
     updatedAt: row.updated_at,
   };
 }
+const NOTIFICATION_CHANNELS = ["email", "push", "discord"] as const;
 const MAX_ATTEMPTS = 8;
 const LEASE_MS = 10 * 60_000;
 export class DeliveryJobs {
@@ -63,35 +64,37 @@ export class DeliveryJobs {
   notificationStatements(ref: {
     ticketId: string;
     category: string;
-    channels?: { email?: boolean; push?: boolean };
+    channels?: { email?: boolean; push?: boolean; discord?: boolean };
   }): D1PreparedStatement[] {
     const at = new Date(this.clock()).toISOString();
-    return (["email", "push"] as const)
-      .filter((channel) => ref.channels?.[channel] !== false)
-      .map((channel) =>
-        this.db
-          .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
+    return NOTIFICATION_CHANNELS.filter((channel) =>
+      channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false,
+    ).map((channel) =>
+      this.db
+        .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
    SELECT ?,service_id,?,?, ?,?,? FROM tickets WHERE id=?`)
-          .bind(
-            `notify-${channel}-${ref.ticketId}`,
-            `notification_${channel}`,
-            JSON.stringify({ ticketId: ref.ticketId, category: ref.category }),
-            at,
-            at,
-            at,
-            ref.ticketId,
-          ),
-      );
+        .bind(
+          `notify-${channel}-${ref.ticketId}`,
+          `notification_${channel}`,
+          JSON.stringify({ ticketId: ref.ticketId, category: ref.category }),
+          at,
+          at,
+          at,
+          ref.ticketId,
+        ),
+    );
   }
   async enqueueNotification(ref: {
     ticketId: string;
     category: string;
-    channels?: { email?: boolean; push?: boolean };
+    channels?: { email?: boolean; push?: boolean; discord?: boolean };
   }): Promise<void> {
     const statements = this.notificationStatements(ref);
     if (statements.length) await this.db.batch(statements);
-    for (const channel of ["email", "push"])
-      if (ref.channels?.[channel as "email" | "push"] !== false)
+    for (const channel of NOTIFICATION_CHANNELS)
+      if (
+        channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false
+      )
         await this.run(`notify-${channel}-${ref.ticketId}`);
   }
   async run(id: string): Promise<boolean> {

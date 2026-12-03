@@ -30,6 +30,11 @@ const configSchema = z.object({
    * `[TK-000123] お問い合わせを受け付けました: …` (`start`, the default) or
    * `お問い合わせを受け付けました: … [TK-000123]` (`end`). Either way a reply
    * naming it in its subject is filed under the ticket. */
+  ticketNumberReceipt: z.boolean().default(false),
+  discordWebhookBinding: z
+    .string()
+    .regex(/^DISCORD_WEBHOOK_[A-Z0-9_]+$/)
+    .optional(),
   inquiryReceiptNumberAt: z.enum(["start", "end"]).default("start"),
   /** Opt-in customer receipt containing only the original message body. */
   inquiryReceiptQuoteBody: z.boolean().default(false),
@@ -62,6 +67,8 @@ export interface ProjectMailDelivery {
   inquiryReceiptTemplate?: string;
   inquiryReceipt?: boolean;
   inquiryReceiptQuoteBody?: boolean;
+  ticketNumberReceipt?: boolean;
+  discordWebhookBinding?: string;
   inquiryReceiptNumberAt?: "start" | "end";
   requireVerifiedReplyParent?: boolean;
   inquiryReceiptCopyToNotification?: boolean;
@@ -110,6 +117,8 @@ export function projectMailResolver(
       // An unreadable route sends no receipt rather than one in the wrong voice.
       inquiryReceipt: parsed.success ? parsed.data.inquiryReceipt : false,
       inquiryReceiptQuoteBody: parsed.success && parsed.data.inquiryReceiptQuoteBody,
+      ticketNumberReceipt: parsed.success && parsed.data.ticketNumberReceipt,
+      discordWebhookBinding: parsed.success ? parsed.data.discordWebhookBinding : undefined,
       inquiryReceiptNumberAt: parsed.success ? parsed.data.inquiryReceiptNumberAt : "start",
       requireVerifiedReplyParent: parsed.success && parsed.data.requireVerifiedReplyParent,
       inquiryReceiptCopyToNotification:

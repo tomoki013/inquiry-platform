@@ -204,8 +204,8 @@ export class SupportService {
           }) ?? []),
         );
       await this.db.batch(statements);
-      // Push only: the operator already receives the mail itself, and a
-      // second mail saying "there is mail" would be noise.
+      // The operator already receives the inbound email. Send only the
+      // non-email channels configured for the project.
       if (!existingThreadId) {
         this.notify?.({
           ticketId: threadId,

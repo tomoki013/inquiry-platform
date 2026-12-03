@@ -262,7 +262,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
     return found;
   }
 
-  /** The reference the person holds: a report's own id, else the conversation's. */
+  /** The reference shown to the requester. */
   private async receiptId(ticket: Ticket): Promise<string | null> {
     if (ticket.report_id) {
       const row = await this.services.db
@@ -270,6 +270,9 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
         .bind(ticket.report_id)
         .first<{ external_report_id: string }>();
       return row?.external_report_id ?? null;
+    }
+    if (this.services.delivery(ticket.service_id).ticketNumberReceipt) {
+      return ticket.ticket_number;
     }
     return ticket.thread_id;
   }

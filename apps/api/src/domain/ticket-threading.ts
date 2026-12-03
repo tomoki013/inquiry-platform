@@ -19,7 +19,7 @@ export function ticketNumbersFromReply(subject: string, body: string): string[] 
     : [
         ...body.matchAll(
           new RegExp(
-            `(?:^|\\n)[ \\t>]*受付番号[ \\t]*[:：][ \\t]*(${NUMBER})[ \\t]*(?=\\r?$)`,
+            `(?:^|\\n)[ \\t>]*(?:受付番号|受付ID)[ \\t]*[:：][ \\t]*(${NUMBER})[ \\t]*(?=\\r?$)`,
             "gim",
           ),
         ),
