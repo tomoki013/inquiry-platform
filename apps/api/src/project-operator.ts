@@ -90,6 +90,11 @@ const replySchema = z
     to: z.array(z.string().trim().min(3).max(254)).min(1).max(5).optional(),
     cc: z.array(z.string().trim().min(3).max(254)).max(10).optional(),
     subject: z.string().trim().min(1).max(200).optional(),
+    from: z
+      .object({ address: z.string().trim().min(3).max(254), name: z.string().max(80).optional() })
+      .strict()
+      .optional(),
+    signature: z.string().max(2000).optional(),
   })
   .strict();
 const previewSchema = z.object({ templateId: z.string().min(1).max(200).optional() }).strict();
@@ -535,8 +540,13 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       if (!scoped.ok) return scoped;
       const actor = this.actor(scoped.grant, operator);
       if (!actor) return forbidden;
-      const { to, cc, subject } = parsed.data;
-      const overriding = to !== undefined || cc !== undefined || subject !== undefined;
+      const { to, cc, subject, from, signature } = parsed.data;
+      const overriding =
+        to !== undefined ||
+        cc !== undefined ||
+        subject !== undefined ||
+        from !== undefined ||
+        signature !== undefined;
       // A binding that was not given it cannot choose where a reply goes.
       if (overriding && scoped.grant.allowReplyOverrides !== true) return forbidden;
       const ticket = await this.ticket(scoped.app, ticketId);
@@ -550,6 +560,8 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
                 ...(to !== undefined ? { to } : {}),
                 ...(cc !== undefined ? { cc } : {}),
                 ...(subject !== undefined ? { subject } : {}),
+                ...(from !== undefined ? { from } : {}),
+                ...(signature !== undefined ? { signature } : {}),
               },
             }
           : {}),

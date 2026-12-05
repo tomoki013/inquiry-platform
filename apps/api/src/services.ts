@@ -25,7 +25,7 @@ import type { AdminCoreEnv } from "./env";
 import { privateCipher, privateDatabase } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { projectFeatures } from "./project-features";
-import { projectMailResolver, projectSupportAddresses } from "./project-mail";
+import { projectMailResolver, projectSenderDomains, projectSupportAddresses } from "./project-mail";
 import { aggregateDatabase, ProjectRegistry } from "./storage/database";
 import { namespacedSupportKey } from "./storage/files";
 
@@ -192,6 +192,14 @@ function buildLocalServices(
         (await templates.mailSettings(appId).catch(() => undefined))?.supportEmail,
       ];
       const sender = address.trim().toLowerCase();
+      // A project's sender domains are ours whole: staff mail from them is
+      // never a new inquiry, nor a customer joining one.
+      const domain = sender.split("@")[1];
+      if (
+        domain &&
+        projectSenderDomains(env.PROJECT_MAIL_PROVIDERS).some((d) => d.toLowerCase() === domain)
+      )
+        return true;
       return own.some((candidate) => candidate?.trim().toLowerCase() === sender);
     },
     (appId) => delivery(appId).ticketNumberReceipt === true,

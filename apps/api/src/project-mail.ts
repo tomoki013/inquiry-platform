@@ -58,6 +58,20 @@ const configSchema = z.object({
   /** This project's closing line instead of the deployment's
    * (`Branding.replyClosing`); an empty string means none. */
   replyClosing: z.string().trim().max(200).optional(),
+  /** Addresses an operator's reply may be sent from instead of `supportEmail`
+   * (`OperatorReply.from`), and domains any of whose addresses may be. All of
+   * them count as this deployment's own: mail from them opens no inquiry. */
+  senderAddresses: z.array(z.email()).max(50).default([]),
+  senderDomains: z
+    .array(
+      z
+        .string()
+        .regex(
+          /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/,
+        ),
+    )
+    .max(5)
+    .default([]),
   /** The same for the receipt a new inquiry gets. Superseded, like
    * `inquiryReceipt`, by `app_mail_settings.inquiry_receipt_template`. */
   inquiryReceiptTemplate: z
@@ -84,6 +98,22 @@ export interface ProjectMailDelivery {
   replyCcSupport?: boolean | "inquiry";
   replyTicketNumberAt?: "start" | "end";
   replyClosing?: string;
+  senderAddresses?: string[];
+  senderDomains?: string[];
+}
+
+/** Whether a project may send a reply from `address`. */
+export function isProjectSender(
+  delivery: ProjectMailDelivery | undefined,
+  address: string,
+): boolean {
+  const wanted = address.trim().toLowerCase();
+  const domain = wanted.split("@")[1];
+  return Boolean(
+    delivery &&
+      (delivery.senderAddresses?.some((allowed) => allowed.toLowerCase() === wanted) ||
+        (domain && delivery.senderDomains?.includes(domain))),
+  );
 }
 
 /** Deployment-owned routing by immutable project id. Credentials live only in
@@ -144,6 +174,8 @@ export function projectMailResolver(
       replyCcSupport: parsed.success && parsed.data.replyCcSupport,
       replyTicketNumberAt: parsed.success ? parsed.data.replyTicketNumberAt : undefined,
       replyClosing: parsed.success ? parsed.data.replyClosing : undefined,
+      senderAddresses: parsed.success ? parsed.data.senderAddresses : [],
+      senderDomains: parsed.success ? parsed.data.senderDomains : [],
     };
     cache.set(appId, delivery);
     return delivery;
@@ -155,10 +187,29 @@ export function projectSupportAddresses(raw: unknown): string[] {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   // Read leniently: a route too broken to send with still names our address.
   return Object.values(raw as Record<string, unknown>).flatMap((route) => {
-    const address =
+    if (!route || typeof route !== "object") return [];
+    const { supportEmail, senderAddresses } = route as {
+      supportEmail?: unknown;
+      senderAddresses?: unknown;
+    };
+    return [supportEmail, ...(Array.isArray(senderAddresses) ? senderAddresses : [])].flatMap(
+      (address) => (typeof address === "string" && address.includes("@") ? [address.trim()] : []),
+    );
+  });
+}
+
+/** Every sender domain a project route names: any address there is our own. */
+export function projectSenderDomains(raw: unknown): string[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.values(raw as Record<string, unknown>).flatMap((route) => {
+    const domains =
       route && typeof route === "object"
-        ? (route as { supportEmail?: unknown }).supportEmail
+        ? (route as { senderDomains?: unknown }).senderDomains
         : undefined;
-    return typeof address === "string" && address.includes("@") ? [address.trim()] : [];
+    return Array.isArray(domains)
+      ? domains.filter(
+          (domain): domain is string => typeof domain === "string" && domain.includes("."),
+        )
+      : [];
   });
 }

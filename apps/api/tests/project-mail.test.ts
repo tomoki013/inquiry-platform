@@ -1,7 +1,12 @@
 import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { Intake } from "../src/intake";
-import { projectMailResolver } from "../src/project-mail";
+import {
+  isProjectSender,
+  projectMailResolver,
+  projectSenderDomains,
+  projectSupportAddresses,
+} from "../src/project-mail";
 import { admin, expectOk, FakeMailProvider, harness, seedApp } from "./harness";
 
 describe("project-owned mail delivery", () => {
@@ -208,5 +213,36 @@ describe("scoped provider receipt ingestion", () => {
     expect(row?.provider_message_id).toBe("<sent@orbit.example>");
     await h.db.prepare("UPDATE support_threads SET app_id=NULL WHERE id=?").bind(thread.id).run();
     expect((await receipt()).status).toBe(404);
+  });
+});
+
+describe("a project's listed senders", () => {
+  const routes = {
+    orbit: {
+      apiKeyBinding: "MAIL_API_KEY_ORBIT",
+      supportEmail: "support@orbit.example",
+      senderAddresses: ["team@orbit.example"],
+      senderDomains: ["staff.orbit.example"],
+    },
+    prism: { apiKeyBinding: "MAIL_API_KEY_PRISM", supportEmail: "help@prism.example" },
+  };
+
+  it("allows only the listed addresses and domains, for that project only", () => {
+    const resolve = projectMailResolver(routes, {}, new FakeMailProvider());
+    expect(isProjectSender(resolve("orbit"), "TEAM@orbit.example")).toBe(true);
+    expect(isProjectSender(resolve("orbit"), "anyone@staff.orbit.example")).toBe(true);
+    expect(isProjectSender(resolve("orbit"), "anyone@orbit.example")).toBe(false);
+    expect(isProjectSender(resolve("orbit"), "x@evil.staff.orbit.example")).toBe(false);
+    expect(isProjectSender(resolve("prism"), "team@orbit.example")).toBe(false);
+    expect(isProjectSender(resolve("unknown"), "team@orbit.example")).toBe(false);
+  });
+
+  it("counts every listed sender as one of this deployment's own addresses", () => {
+    expect(projectSupportAddresses(routes)).toEqual([
+      "support@orbit.example",
+      "team@orbit.example",
+      "help@prism.example",
+    ]);
+    expect(projectSenderDomains(routes)).toEqual(["staff.orbit.example"]);
   });
 });

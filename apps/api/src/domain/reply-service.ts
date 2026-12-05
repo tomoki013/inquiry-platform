@@ -29,7 +29,7 @@ import type { AuditRepository } from "../db/audit";
 import type { SupportRepository } from "../db/support";
 import type { ProjectMailSettings, TemplateRepository } from "../db/templates";
 import type { ProjectFeatures } from "../project-features";
-import type { ProjectMailDelivery } from "../project-mail";
+import { isProjectSender, type ProjectMailDelivery } from "../project-mail";
 import { internalFailure, notFound, validationFailure } from "./failures";
 import { sha256Hex } from "./identity";
 import type { SupportService } from "./support-service";
@@ -58,7 +58,12 @@ export interface ReplyOverrides {
   to?: string[];
   cc?: string[];
   subject?: string;
+  /** One of the project's listed senders (`isProjectSender`). */
+  from?: { address: string; name?: string };
+  signature?: string;
 }
+
+const SENDER_NAME = /^[^\r\n<>"]{1,80}$/;
 
 /** What a reply goes out with, before any override. */
 export interface ReplyEnvelope {
@@ -949,7 +954,24 @@ export class ReplyService {
             "受付メールの送信情報を確認中です。しばらくしてから返信してください。",
           );
       }
-      const from = `${addresses.fromName} <${addresses.supportEmail}>`;
+      // Another of the project's own addresses, when the operator chose one.
+      // Never a customer's, never another project's: the deployment lists them.
+      let fromAddress = addresses.supportEmail;
+      let fromName = addresses.fromName;
+      if (overrides.from) {
+        const wanted = overrides.from.address.trim();
+        if (
+          !COPY_ADDRESS.test(wanted) ||
+          !isProjectSender(this.addresses.delivery?.(thread.app_id ?? undefined), wanted)
+        )
+          return fail("FORBIDDEN", "この差出人アドレスは使えません。");
+        const name = overrides.from.name?.trim();
+        if (name !== undefined && !SENDER_NAME.test(name))
+          return fail("VALIDATION_ERROR", "差出人の表示名を1行80文字以内で入力してください。");
+        fromAddress = wanted;
+        fromName = name || addresses.fromName;
+      }
+      const from = `${fromName} <${fromAddress}>`;
       // The subject is resolved here, from the thread and — for a thread that
       // has no subject of its own — the template the operator inserted. The
       // request carried that template's id and never its text, so a tampered
@@ -977,8 +999,12 @@ export class ReplyService {
       const includeSignature =
         features?.signature !== false &&
         (options.automatic ? features?.receiptSignature : features?.replySignature) !== false;
+      const chosenSignature = overrides.signature?.trim();
+      if (overrides.signature !== undefined && !chosenSignature)
+        return fail("VALIDATION_ERROR", "署名を入力してください。");
       const signature = includeSignature
-        ? (await this.templates.signature(thread.app_id ?? undefined))?.trim() ||
+        ? chosenSignature ||
+          (await this.templates.signature(thread.app_id ?? undefined))?.trim() ||
           addresses.defaultSignature.trim()
         : "";
       const body = await this.withoutSignature(input.threadId, input.bodyText);
@@ -1035,7 +1061,12 @@ export class ReplyService {
       // An operator with `allowReplyOverrides` may name the To and Cc
       // themselves (`checkedOverrides`); everybody else gets the ones above.
       const to = checked.value.to ?? [thread.requester_email];
-      const recipients = [...to, addresses.supportEmail, this.addresses.supportEmail].map(lower);
+      const recipients = [
+        ...to,
+        addresses.supportEmail,
+        this.addresses.supportEmail,
+        fromAddress,
+      ].map(lower);
       const copy = options.receiptCopy?.trim();
       const receiptCc =
         copy && COPY_ADDRESS.test(copy) && !recipients.includes(copy.toLowerCase()) ? [copy] : [];
@@ -1054,15 +1085,17 @@ export class ReplyService {
         ...(checked.value.to ? ["to"] : []),
         ...(checked.value.cc ? ["cc"] : []),
         ...(overriddenSubject ? ["subject"] : []),
+        ...(fromAddress !== addresses.supportEmail ? ["from"] : []),
+        ...(chosenSignature ? ["signature"] : []),
       ];
       // Ours, so it is known whether or not the provider reports its own.
-      const domain = addresses.supportEmail.split("@")[1]?.trim() || "localhost";
+      const domain = fromAddress.split("@")[1]?.trim() || "localhost";
       const ownMessageId = `<${newId()}@${domain}>`;
       const sent = await mail.sendSupportReply({
         to: to[0] ?? thread.requester_email,
         ...(to.length > 1 ? { alsoTo: to.slice(1) } : {}),
         from,
-        replyTo: addresses.supportEmail,
+        replyTo: fromAddress,
         subject,
         text,
         signatureText: signature,
@@ -1108,7 +1141,7 @@ export class ReplyService {
             sent.providerMessageId ?? (sent.transportId ? undefined : ownMessageId),
           transportId: sent.transportId,
           inReplyTo,
-          sender: addresses.supportEmail,
+          sender: fromAddress,
           // As sent, overrides included: a reply from any of them that lost
           // its headers is still filed here (`findTicketReplyThread`).
           recipient: [...to, ...cc].join(", "),

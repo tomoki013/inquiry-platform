@@ -382,11 +382,20 @@ export interface OperatorReply {
    * the next reply is `Re:` this (`OperatorTicketSummary.mailSubject`). Needs
    * `allowReplyOverrides`. */
   subject?: string;
+  /** Who the reply is from, in place of the project's support address. Only
+   * an address the deployment lists for this project (`senderAddresses`, or any
+   * address at one of its `senderDomains`); Reply-To follows it, so the answer
+   * comes back to that mailbox. Needs `allowReplyOverrides`. */
+  from?: { address: string; name?: string };
+  /** The signature, in place of the project's. Sent where the project's would
+   * be (with its logo), up to 2000 characters. Needs `allowReplyOverrides`. */
+  signature?: string;
 }
 
 /** What a reply would go out with, if sent now without overrides. */
 export interface OperatorReplyPreview {
-  /** `Name <address>`. Not overridable. */
+  /** `Name <address>`: the project's own. A reply may name another of its
+   * listed senders (`OperatorReply.from`). */
   from: string;
   /** The person who wrote in. */
   to: string[];
