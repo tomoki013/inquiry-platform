@@ -23,6 +23,7 @@ import { SupportService } from "./domain/support-service";
 import { TicketService } from "./domain/ticket-service";
 import { findInboundReplyThread } from "./domain/ticket-threading";
 import type { AdminCoreEnv } from "./env";
+import { sharedNotificationPublisher } from "./notification-gateway";
 import { privateCipher, privateDatabase } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { projectFeatures } from "./project-features";
@@ -304,6 +305,7 @@ export function buildServices(
   const cipher = privateCipher(env);
   env = {
     ...env,
+    NOTIFICATION_HUB: sharedNotificationPublisher(env) ?? env.NOTIFICATION_HUB,
     DB: privateDatabase(env.DB, cipher),
     PRIVATE_FILES: env.PRIVATE_FILES ? privateBucket(env.PRIVATE_FILES, cipher) : undefined,
   };

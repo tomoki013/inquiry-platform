@@ -55,6 +55,12 @@ export interface AdminCoreEnv {
   NOTIFICATION_EMAIL?: string;
   /** Optional single binding for publishing registered projects’ sanitized ticket events. */
   NOTIFICATION_HUB?: NotificationHub;
+  /** Shared D1 mode. Configure the publisher ID and Queue together. */
+  NOTIFICATION_PUBLISHER?: string;
+  NOTIFICATION_JOBS?: Queue;
+  NOTIFICATION_TELEGRAM_BOT_TOKEN?: string;
+  NOTIFICATION_TELEGRAM_WEBHOOK_SECRET?: string;
+  NOTIFICATION_ACTION_CONNECTIONS?: string;
   /**
    * VAPID, for Web Push. The public key is what browsers subscribe with and
    * is not secret; the private key is. Both base64url, generated with
