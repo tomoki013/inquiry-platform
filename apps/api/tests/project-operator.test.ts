@@ -686,3 +686,113 @@ describe("ProjectOperator: seeing and choosing a reply's To, Cc and subject", ()
     expect(sent).toHaveLength(0);
   });
 });
+
+describe("ProjectOperator: replying from another of the project's addresses", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mailed() {
+    const sent: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: `resend-${sent.length}` });
+    });
+    return sent;
+  }
+
+  async function envWithSenders() {
+    const app = await testEnv.DB.prepare("SELECT id FROM apps WHERE slug='orbit'").first<{
+      id: string;
+    }>();
+    return {
+      ...testEnv,
+      MAIL_API_KEY_ORBIT: "test-project-key",
+      PROJECT_MAIL_PROVIDERS: {
+        [app!.id]: {
+          apiKeyBinding: "MAIL_API_KEY_ORBIT",
+          supportEmail: "support@orbit.example",
+          senderAddresses: ["team@orbit.example"],
+          senderDomains: ["staff.orbit.example"],
+        },
+      },
+    };
+  }
+
+  const editing: ProjectOperatorProps = { ...orbitConsole, allowReplyOverrides: true };
+
+  it("sends from a listed sender with its signature, Reply-To following it", async () => {
+    const own = await contact("orbit", "o-1", "a@example.com");
+    const env = await envWithSenders();
+    const sent = mailed();
+    const client = createProjectOperatorClient(operator(editing, env).api, "orbit");
+    const replied = await client.reply(
+      own.id,
+      {
+        body: "確認します",
+        idempotencyKey: "reply-fr-0001",
+        from: { address: "taro@staff.orbit.example", name: "Taro | Orbit" },
+        signature: "Taro\ntaro@staff.orbit.example",
+      },
+      person,
+    );
+    if (!replied.ok) throw new Error(replied.error.message);
+    expect(sent[0]).toMatchObject({
+      from: "Taro | Orbit <taro@staff.orbit.example>",
+      reply_to: "taro@staff.orbit.example",
+    });
+    expect(String(sent[0]?.text)).toContain("Taro\ntaro@staff.orbit.example");
+    expect(
+      replied.value.timeline.find(
+        (item) => item.kind === "message" && item.direction === "outbound",
+      ),
+    ).toMatchObject({ sender: "taro@staff.orbit.example" });
+    const audit = await testEnv.DB.prepare(
+      "SELECT metadata_json AS metadata FROM audit_logs WHERE action='support.reply_sent'",
+    ).first<{ metadata: string }>();
+    expect(audit?.metadata).not.toContain("@");
+    expect(JSON.parse(audit?.metadata ?? "{}")).toMatchObject({ overridden: "from,signature" });
+
+    // Without overrides it is the project's support address, as before.
+    expect(
+      (await client.reply(own.id, { body: "続き", idempotencyKey: "reply-fr-0002" }, person)).ok,
+    ).toBe(true);
+    expect(sent[1]).toMatchObject({ reply_to: "support@orbit.example" });
+    expect(String(sent[1]?.from)).toMatch(/<support@orbit\.example>$/);
+  });
+
+  it("refuses an unlisted sender, a bad name, an empty signature, and a binding without overrides", async () => {
+    const own = await contact("orbit", "o-1", "a@example.com");
+    const env = await envWithSenders();
+    const sent = mailed();
+    const send = (extra: Record<string, unknown>, props = editing) =>
+      operator(props, env).api.reply(
+        "orbit",
+        own.id,
+        { body: "本文", idempotencyKey: `reply-fr-${Math.random()}`, ...extra },
+        person,
+      );
+    expect(await send({ from: { address: "someone@orbit.example" } })).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+    expect(await send({ from: { address: "a@example.com" } })).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+    expect(
+      await send({ from: { address: "team@orbit.example", name: "Team\r\nBcc: x@example.com" } }),
+    ).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(await send({ signature: "   " })).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
+    expect(await send({ signature: "x".repeat(2001) })).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
+    expect(await send({ from: { address: "team@orbit.example" } }, orbitConsole)).toMatchObject({
+      ok: false,
+      error: { code: "FORBIDDEN" },
+    });
+    expect(sent).toHaveLength(0);
+  });
+});
