@@ -42,9 +42,11 @@ import type { AdminCoreEnv } from "./env";
 import { putReportEvidence } from "./evidence";
 import { json, readBounded } from "./http";
 import { createInquiryShare, revokeInquiryShare, takeInquiryShare } from "./inquiry-share";
+import { maintainSharedNotifications } from "./notification-gateway";
 import { privateCipher } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { migratePrivateStorage } from "./privacy/maintenance";
+
 import { buildServices } from "./services";
 import { namespacedSupportKey } from "./storage/files";
 
@@ -616,6 +618,11 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   }
 
   async scheduled(): Promise<void> {
+    this.ctx.waitUntil(
+      maintainSharedNotifications(this.env).catch(() =>
+        console.log(JSON.stringify({ event: "notification_hub.maintenance_failed" })),
+      ),
+    );
     await this.env.DB.prepare("DELETE FROM inquiry_mcp_shares WHERE expires_at<=?")
       .bind(Date.now())
       .run()
