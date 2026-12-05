@@ -59,7 +59,9 @@ function buildLocalServices(
   const mail: MailProvider = env.MAIL_API_KEY
     ? new ResendMailProvider(env.MAIL_API_KEY, undefined, branding.mailLogo)
     : new UnconfiguredMailProvider();
-  const delivery = projectMailResolver(env.PROJECT_MAIL_PROVIDERS, env, mail);
+  const resolveDelivery = projectMailResolver(env.PROJECT_MAIL_PROVIDERS, env, mail);
+  const delivery = (appId: string | undefined) =>
+    resolveDelivery(appId ?? env.DEFAULT_MAIL_PROJECT_ID);
 
   const vapid = lazyVapid(env);
   const notifications = new NotificationService(
@@ -410,6 +412,7 @@ export function buildServices(
     {
       send: record("thread", "threadId"),
       previewThread: record("thread"),
+      previewInquiryReply: record("thread"),
       getDraft: record("thread"),
       deleteDraft: record("thread"),
       saveDraft: record("thread", "threadId"),

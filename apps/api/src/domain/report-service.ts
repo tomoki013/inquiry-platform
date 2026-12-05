@@ -241,6 +241,7 @@ export class ReportService {
       return this.reply.preview(
         {
           id: null,
+          report_id: report.id,
           app_id: report.app_id,
           source: "email",
           subject: ticket.subject,

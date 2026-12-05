@@ -28,6 +28,7 @@ import {
   listAuditInputSchema,
   newId,
   ok,
+  supportReplySubjectSchema,
   ticketDomainSchema,
 } from "@inquiry-platform/core";
 import { dispositionFor, FileStore } from "./db/files";
@@ -293,10 +294,26 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       this.services.support.addInternalNote(input, actor),
     );
   }
-  sendSupportReply(input: unknown, actor: ActorRef): Promise<Result<SupportThreadDetail>> {
-    return this.within(this.threadIn(threadIdOf(input)), "問い合わせ", () =>
-      this.services.reply.send(input, actor),
+  previewInquiryReply(threadId: string, templateId?: string) {
+    return this.within(this.threadIn(threadId), "問い合わせ", () =>
+      this.services.reply.previewInquiryReply(threadId, templateId),
     );
+  }
+  sendSupportReply(
+    input: unknown,
+    actor: ActorRef,
+    subject?: unknown,
+  ): Promise<Result<SupportThreadDetail>> {
+    const threadId = threadIdOf(input);
+    if (typeof threadId !== "string") return Promise.resolve(notFound("問い合わせ"));
+    return this.within(this.threadIn(threadId), "問い合わせ", async () => {
+      if (subject === undefined) return this.services.reply.send(input, actor);
+      const parsed = supportReplySubjectSchema.safeParse(subject);
+      if (!parsed.success) return validationFailure(parsed.error);
+      const thread = await this.services.support.threadForReply(threadId);
+      if (!thread || thread.report_id) return notFound("問い合わせ");
+      return this.services.reply.send(input, actor, { overrides: { subject: parsed.data } });
+    });
   }
   replyToReporter(reportId: string, input: unknown, actor: ActorRef) {
     return this.within(this.reportIn(reportId), "通報", () =>

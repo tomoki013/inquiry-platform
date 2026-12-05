@@ -14,6 +14,7 @@ export interface AdminWebEnv {
   ADMIN_ORIGIN: string;
   ENVIRONMENT: string;
   ENABLE_INQUIRY_MCP?: string;
+  ALLOW_INQUIRY_REPLY_SUBJECT?: string;
   /** Console slug to a dedicated, deployment-scoped Core binding. */
   INQUIRY_SHARE_PROJECTS?: Record<string, string>;
   INQUIRY_SHARE_REDEEM?: Pick<AdminCoreStub, "takeInquiryShare">;

@@ -30,6 +30,7 @@ export interface AdminCoreEnv {
   /** Project id → dedicated Secret binding, signature and optional logo.
    * Configured routes refuse mail when their own Secret is missing. */
   PROJECT_MAIL_PROVIDERS?: unknown;
+  DEFAULT_MAIL_PROJECT_ID?: string;
   /** Immutable service ID → inquiry and report features. Values live in deployment config. */
   PROJECT_FEATURES?: unknown;
   ENABLE_DASHBOARD?: string;

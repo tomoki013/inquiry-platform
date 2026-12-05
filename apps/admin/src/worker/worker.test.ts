@@ -404,6 +404,38 @@ describe("Ticket RPC boundary", () => {
   });
 });
 
+describe("inquiry reply subject editing", () => {
+  it("passes only the subject override when the gateway enables editing", async () => {
+    const send = vi.fn(async () => ({ ok: true as const, value: { id: "t1" } }));
+    const core = { ...coreStub, sendSupportReply: send } as unknown as AdminWebEnv["ADMIN_CORE"];
+    const bindings = env({
+      ENVIRONMENT: "local",
+      DEV_ADMIN_EMAIL: "dev@example.com",
+      ADMIN_CORE: core,
+    });
+    const request = () =>
+      new Request("https://admin.example.com/api/support/threads/t1/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://admin.example.com" },
+        body: JSON.stringify({ bodyText: "回答", subject: "編集後の件名" }),
+      });
+
+    const gateway = createApp();
+    expect((await gateway.fetch(request(), bindings, ctx)).status).toBe(200);
+    expect(send).toHaveBeenLastCalledWith({ threadId: "t1", bodyText: "回答" }, expect.anything());
+
+    expect(
+      (await gateway.fetch(request(), { ...bindings, ALLOW_INQUIRY_REPLY_SUBJECT: "true" }, ctx))
+        .status,
+    ).toBe(200);
+    expect(send).toHaveBeenLastCalledWith(
+      { threadId: "t1", bodyText: "回答" },
+      expect.anything(),
+      "編集後の件名",
+    );
+  });
+});
+
 describe("API-only gateway and push", () => {
   const local = (overrides: Partial<AdminWebEnv> = {}) =>
     env({ ENVIRONMENT: "local", DEV_ADMIN_EMAIL: "dev@example.com", ...overrides });

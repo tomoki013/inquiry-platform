@@ -53,6 +53,12 @@ Core の `vars.PROJECT_FEATURES` は、Project の不変 ID をキーにして `
 - `sla`、`assignment`、`classification`、`relations` は SLA 評価、担当割り当て、分類、関連付け・統合を制御する。全体のダッシュボードは Core の `ENABLE_DASHBOARD: "false"` で停止できる。
 - 運用クライアントは `GET /api/apps/{id}/features` で Project の設定と送信設定の有無を取得できる。通報への返信は `POST /api/reports/{id}/reply` に `bodyText` と `idempotencyKey` を送る。添付・証跡と受信メールを使わない新規デプロイでは R2 binding を省ける。
 
+### 管理画面の問い合わせ返信
+
+- Gateway の `ALLOW_INQUIRY_REPLY_SUBJECT: "true"` を指定すると、返信権限のある運用者は `POST /api/support/threads/{id}/reply` に任意の `subject`（1 行、最大 200 文字）を指定できる。宛先は引き続き Core が決める。`GET /api/support/threads/{id}/reply-preview` は宛先・CC・差出人・件名と、返信・下書き・定型文・署名・件名編集の可否を返す。
+- Core の `PROJECT_MAIL_PROVIDERS` で `apiKeyBinding: "MAIL_API_KEY"` を指定したルートはデプロイの既定のメールプロバイダーと既定の署名を使う。アプリを指定しない問い合わせでは、`DEFAULT_MAIL_PROJECT_ID` を設定するとそのルートが適用される。
+- `replyCcSupport: "inquiry"` は問い合わせの受付メールと返信に受付用アドレスを CC する。`replyTicketNumberAt: "start"` または `"end"` は手動返信の件名にチケット番号を付ける。受付メールには `ticketNumberReceipt` と `inquiryReceiptNumberAt` を使う。
+
 ブラウザの受付に Turnstile を要求する場合は、対象の `inquiry` または `report` に次の項目を追加する。
 
 ```json
