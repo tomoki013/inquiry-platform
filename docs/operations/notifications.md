@@ -79,3 +79,6 @@ A deployment can bind `NOTIFICATION_HUB` to the notification Worker's `EventPubl
 Register each project's existing slug, label and delivery destination at the hub using its `service-register` command. Core publishes `contact.received` or `report.received` for newly created tickets. A project that is not enabled at the hub creates no notification there. Turning the integration on requires no client SDK or form changes.
 
 Core queues the notice with the ticket transaction and retries with the same event ID and payload. The payload contains only the type, ticket number and HTTPS operator link. It uses the project's configured ticket URL template or the deployment's default. The project continues to manage replies and ticket status in its existing operator client.
+
+
+For a shared D1 deployment, give Core the `NOTIFICATION_JOBS` queue producer and set `NOTIFICATION_PUBLISHER` to the registered publisher ID. Apply the notification hub's separate shared migration ledger to the same D1 before enabling the binding. The public notification gateway binds to the Core entrypoint `NotificationGateway` with `props.caller` set to `notification-gateway`. Store the Telegram credentials as `NOTIFICATION_TELEGRAM_BOT_TOKEN` and `NOTIFICATION_TELEGRAM_WEBHOOK_SECRET` on Core and keep subrequest tracing disabled.
