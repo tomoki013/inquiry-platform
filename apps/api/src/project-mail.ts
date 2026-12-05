@@ -6,7 +6,10 @@ import {
 import { z } from "zod";
 
 const configSchema = z.object({
-  apiKeyBinding: z.string().regex(/^MAIL_API_KEY_[A-Z0-9_]+$/),
+  apiKeyBinding: z.union([
+    z.literal("MAIL_API_KEY"),
+    z.string().regex(/^MAIL_API_KEY_[A-Z0-9_]+$/),
+  ]),
   defaultSignature: z.string().max(2000).default(""),
   supportEmail: z.email().optional(),
   supportUrl: z.url({ protocol: /^https$/ }).optional(),
@@ -50,7 +53,8 @@ const configSchema = z.object({
    * address (`supportEmail`) on Cc, so the conversation is kept in that
    * mailbox too. Mail-ingress receives that copy and never files it — mail
    * from this deployment's own addresses opens no inquiry and joins none. */
-  replyCcSupport: z.boolean().default(false),
+  replyCcSupport: z.union([z.boolean(), z.literal("inquiry")]).default(false),
+  replyTicketNumberAt: z.enum(["start", "end"]).optional(),
   /** This project's closing line instead of the deployment's
    * (`Branding.replyClosing`); an empty string means none. */
   replyClosing: z.string().trim().max(200).optional(),
@@ -77,7 +81,8 @@ export interface ProjectMailDelivery {
   inquiryReceiptNumberAt?: "start" | "end";
   requireVerifiedReplyParent?: boolean;
   inquiryReceiptCopyToNotification?: boolean;
-  replyCcSupport?: boolean;
+  replyCcSupport?: boolean | "inquiry";
+  replyTicketNumberAt?: "start" | "end";
   replyClosing?: string;
 }
 
@@ -104,17 +109,24 @@ export function projectMailResolver(
         : undefined;
     const delivery: ProjectMailDelivery = {
       mail:
-        parsed.success && typeof key === "string" && key.trim()
-          ? new ResendMailProvider(
-              key,
-              fetcher,
-              parsed.data.logo,
-              parsed.data.lookupMessageIds,
-              parsed.data.signatureAccentColor,
-            )
-          : new UnconfiguredMailProvider(),
+        parsed.success && parsed.data.apiKeyBinding === "MAIL_API_KEY"
+          ? fallback
+          : parsed.success && typeof key === "string" && key.trim()
+            ? new ResendMailProvider(
+                key,
+                fetcher,
+                parsed.data.logo,
+                parsed.data.lookupMessageIds,
+                parsed.data.signatureAccentColor,
+              )
+            : new UnconfiguredMailProvider(),
       // Missing or invalid routes have no deployment branding fallback.
-      defaultSignature: parsed.success ? parsed.data.defaultSignature : "",
+      defaultSignature:
+        parsed.success && parsed.data.apiKeyBinding === "MAIL_API_KEY"
+          ? parsed.data.defaultSignature || undefined
+          : parsed.success
+            ? parsed.data.defaultSignature
+            : "",
       supportEmail: parsed.success ? parsed.data.supportEmail : undefined,
       supportUrl: parsed.success ? parsed.data.supportUrl : undefined,
       reportReceiptTemplate: parsed.success ? parsed.data.reportReceiptTemplate : undefined,
@@ -130,6 +142,7 @@ export function projectMailResolver(
       inquiryReceiptCopyToNotification:
         parsed.success && parsed.data.inquiryReceiptCopyToNotification,
       replyCcSupport: parsed.success && parsed.data.replyCcSupport,
+      replyTicketNumberAt: parsed.success ? parsed.data.replyTicketNumberAt : undefined,
       replyClosing: parsed.success ? parsed.data.replyClosing : undefined,
     };
     cache.set(appId, delivery);

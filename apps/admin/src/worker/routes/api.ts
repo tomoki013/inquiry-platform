@@ -305,21 +305,33 @@ export function registerApiRoutes(app: AdminApi): void {
     ),
   );
 
-  /**
-   * Send.
-   *
-   * The body carries a body and an idempotency key — never a recipient, a
-   * sender or a subject. Those are built in Admin Core from the thread, so a
-   * tampered request cannot redirect a reply to somebody else.
-   */
-  app.post("/api/support/threads/:id/reply", async (c) =>
-    respond(
+  app.get("/api/support/threads/:id/reply-preview", async (c) => {
+    const result = await c
+      .get("core")
+      .previewInquiryReply(c.req.param("id"), c.req.query("templateId"));
+    if (!result.ok) return respond(c, result);
+    return respond(c, {
+      ok: true,
+      value: {
+        ...result.value,
+        subjectEditable:
+          c.env.ALLOW_INQUIRY_REPLY_SUBJECT === "true" &&
+          can(c.get("identity").role, "support:reply"),
+      },
+    });
+  });
+
+  app.post("/api/support/threads/:id/reply", async (c) => {
+    const { subject, ...input } = await body(c);
+    const reply = { ...input, threadId: c.req.param("id") } as never;
+    const core = c.get("core");
+    return respond(
       c,
-      await c
-        .get("core")
-        .sendSupportReply({ ...(await body(c)), threadId: c.req.param("id") } as never, actor(c)),
-    ),
-  );
+      await (c.env.ALLOW_INQUIRY_REPLY_SUBJECT === "true" && subject !== undefined
+        ? core.sendSupportReply(reply, actor(c), subject)
+        : core.sendSupportReply(reply, actor(c))),
+    );
+  });
 
   app.get("/api/support/threads/:id/draft", async (c) =>
     respond(c, await c.get("core").getSupportDraft(c.req.param("id"))),

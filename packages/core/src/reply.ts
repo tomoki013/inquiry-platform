@@ -244,6 +244,13 @@ export type SaveSupportDraftInput = z.infer<typeof saveSupportDraftInputSchema>;
 
 // ---- Sending ------------------------------------------------------------
 
+export const supportReplySubjectSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[^\r\n]+$/);
+
 export const sendSupportReplyInputSchema = z.object({
   threadId: z.string().min(1),
   bodyText: z.string().trim().min(1).max(TEMPLATE_BODY_LIMIT),

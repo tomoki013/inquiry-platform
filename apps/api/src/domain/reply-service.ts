@@ -77,6 +77,7 @@ export interface EnvelopeThread {
   subject: string;
   mail_subject: string | null;
   requester_email: string;
+  report_id?: string | null;
 }
 
 const lower = (address: string) => address.trim().toLowerCase();
@@ -157,7 +158,7 @@ export class ReplyService {
     return this.addresses.features?.(thread.service_id, thread.report_id ? "report" : "inquiry");
   }
 
-  private async addressesFor(appId: string | undefined) {
+  private async addressesFor(appId: string | undefined, isReport = false) {
     const override = (await this.addresses.resolve?.(appId)) ?? {};
     const delivery = this.addresses.delivery?.(appId);
     return {
@@ -168,7 +169,8 @@ export class ReplyService {
       replyClosing: (delivery?.replyClosing ?? this.addresses.replyClosing ?? "").trim(),
       mail: delivery?.mail ?? this.mail,
       /** Copy every operator reply to `supportEmail` (`replyCcSupport`). */
-      ccSupport: delivery?.replyCcSupport === true,
+      ccSupport:
+        delivery?.replyCcSupport === true || (!isReport && delivery?.replyCcSupport === "inquiry"),
     };
   }
 
@@ -413,13 +415,7 @@ export class ReplyService {
         .bind(threadId, threadId)
         .first();
       if (answered) return;
-      const ticket = await this.db
-        .prepare(
-          "SELECT t.ticket_number FROM tickets t JOIN ticket_sources s ON s.ticket_id=t.id WHERE s.source_type='support' AND s.source_id=? LIMIT 1",
-        )
-        .bind(threadId)
-        .first<{ ticket_number: string }>();
-      const number = ticket?.ticket_number;
+      const number = await this.ticketNumber(threadId);
       if (route?.ticketNumberReceipt && !number) {
         throw new Error("inquiry_receipt_ticket_number_missing");
       }
@@ -696,6 +692,41 @@ export class ReplyService {
     }
   }
 
+  async previewInquiryReply(threadId: string, templateId?: string) {
+    const thread = await this.support.findThread(threadId);
+    if (!thread?.requester_email || thread.report_id) return notFound("問い合わせ");
+    const features = this.featuresFor(thread);
+    const envelope = await this.preview(thread, templateId);
+    if (!envelope.ok) return envelope;
+    return ok({
+      ...envelope.value,
+      reply: features?.enabled !== false && features?.reply !== false,
+      drafts: features?.drafts !== false,
+      templates: features?.templates !== false,
+      signature: features?.signature !== false && features?.replySignature !== false,
+      mailConfigured:
+        this.addresses.delivery?.(thread.app_id ?? undefined)?.mail.configured ??
+        this.mail.configured,
+    });
+  }
+
+  private async ticketNumber(threadId: string): Promise<string | undefined> {
+    const ticket = await this.db
+      .prepare(
+        "SELECT t.ticket_number FROM tickets t JOIN ticket_sources s ON s.ticket_id=t.id WHERE s.source_type='support' AND s.source_id=? LIMIT 1",
+      )
+      .bind(threadId)
+      .first<{ ticket_number: string }>();
+    return ticket?.ticket_number;
+  }
+
+  private async numberedReplySubject(thread: EnvelopeThread, subject: string): Promise<string> {
+    const at = this.addresses.delivery?.(thread.app_id ?? undefined)?.replyTicketNumberAt;
+    return at && thread.id && !thread.report_id
+      ? withReceiptNumber(subject, await this.ticketNumber(thread.id), at)
+      : subject;
+  }
+
   /** The subject a reply to this thread gets, before any override. */
   private replySubjectOf(thread: EnvelopeThread, templateSubject?: string): string {
     return replySubjectFor(
@@ -719,7 +750,10 @@ export class ReplyService {
       const template = templateId ? await this.templates.find(templateId) : undefined;
       if (templateId && (!template || (template.appId && template.appId !== thread.app_id)))
         return notFound("定型文");
-      const addresses = await this.addressesFor(thread.app_id ?? undefined);
+      const addresses = await this.addressesFor(
+        thread.app_id ?? undefined,
+        Boolean(thread.report_id),
+      );
       const to = [thread.requester_email];
       const cc = thread.id
         ? await this.replyAllCc(thread.id, thread.requester_email, addresses.supportEmail)
@@ -729,7 +763,10 @@ export class ReplyService {
         from: `${addresses.fromName} <${addresses.supportEmail}>`,
         to,
         cc,
-        subject: this.replySubjectOf(thread, template?.subject),
+        subject: await this.numberedReplySubject(
+          thread,
+          this.replySubjectOf(thread, template?.subject),
+        ),
       });
     } catch (error) {
       return internalFailure("reply.preview", error);
@@ -875,7 +912,10 @@ export class ReplyService {
         );
       }
 
-      const addresses = await this.addressesFor(thread.app_id ?? undefined);
+      const addresses = await this.addressesFor(
+        thread.app_id ?? undefined,
+        Boolean(thread.report_id),
+      );
       const overrides = options.overrides && !options.automatic ? options.overrides : {};
       const checked = this.checkedOverrides(overrides, addresses.supportEmail, addresses.ccSupport);
       if (!checked.ok) return checked;
@@ -924,12 +964,15 @@ export class ReplyService {
       // An operator's subject is sent as written, keeping the references the
       // platform's carried (ticket number, receipt or report ID): they are what
       // file a reply that lost its headers (`ticket-threading.ts`).
-      const subject = overriddenSubject
+      const chosenSubject = overriddenSubject
         ? !thread.report_id &&
           this.addresses.delivery?.(thread.app_id ?? undefined).ticketNumberReceipt
           ? overriddenSubject
           : keepingReferences(overriddenSubject, platformSubject)
         : platformSubject;
+      const subject = options.automatic
+        ? chosenSubject
+        : await this.numberedReplySubject(thread, chosenSubject);
 
       const includeSignature =
         features?.signature !== false &&

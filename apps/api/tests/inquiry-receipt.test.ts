@@ -290,6 +290,43 @@ describe("a project's receipt settings", () => {
 });
 
 describe("where a form receipt's subject puts the ticket number", () => {
+  it("shows the support copy and sends an edited subject with the same ticket number", async () => {
+    const mail = new FakeMailProvider();
+    const h = await harness({
+      receipts: true,
+      mail,
+      delivery: () => ({
+        mail,
+        replyCcSupport: "inquiry",
+        ticketNumberReceipt: true,
+        inquiryReceiptNumberAt: "end",
+        replyTicketNumberAt: "end",
+      }),
+    });
+    await seedApp(h, "orbit");
+    const threadId = await form(h, { appSlug: undefined });
+    const ticket = await ticketFor(h, threadId);
+    const tag = `[${ticket?.ticket_number}]`;
+    expect(mail.sent[0]?.cc).toEqual(["support@example.com"]);
+    expect(mail.sent[0]?.subject.endsWith(tag)).toBe(true);
+    expect(await h.reply.previewInquiryReply(threadId)).toMatchObject({
+      ok: true,
+      value: { cc: ["support@example.com"], subject: expect.stringContaining(tag) },
+    });
+
+    expectOk(
+      await h.reply.send(
+        { threadId, bodyText: "確認しました。", idempotencyKey: "edited-subject" },
+        admin,
+        { overrides: { subject: "確認結果のご案内" } },
+      ),
+    );
+    expect(mail.sent[1]).toMatchObject({
+      cc: ["support@example.com"],
+      subject: `確認結果のご案内 ${tag}`,
+    });
+  });
+
   it("puts it last for a project that asks, and files a headerless answer by it", async () => {
     const mail = new FakeMailProvider();
     mail.reportsMessageId = false;

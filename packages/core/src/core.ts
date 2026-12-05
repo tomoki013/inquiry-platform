@@ -147,6 +147,23 @@ export interface AdminCoreApi {
     input: AssignSupportAppInput,
     actor: ActorRef,
   ): Promise<Result<SupportThreadDetail>>;
+  /** Read the inquiry reply envelope and the project features that apply to it. */
+  previewInquiryReply(
+    threadId: string,
+    templateId?: string,
+  ): Promise<
+    Result<{
+      from: string;
+      to: string[];
+      cc: string[];
+      subject: string;
+      reply: boolean;
+      drafts: boolean;
+      templates: boolean;
+      signature: boolean;
+      mailConfigured: boolean;
+    }>
+  >;
   /**
    * Sends a reply, and only then writes the outbound message and deletes the
    * draft. Fails with `MAIL_ERROR` when no provider is configured — the caller
@@ -159,6 +176,7 @@ export interface AdminCoreApi {
   sendSupportReply(
     input: SendSupportReplyInput,
     actor: ActorRef,
+    subject?: unknown,
   ): Promise<Result<SupportThreadDetail>>;
   /** Writes an `internal_note` message. Never sends anything. */
   addInternalNote(input: ReplySupportInput, actor: ActorRef): Promise<Result<SupportThreadDetail>>;
