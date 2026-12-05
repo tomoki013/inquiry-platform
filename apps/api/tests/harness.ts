@@ -45,7 +45,7 @@ const migrations = Object.entries(
   import.meta.glob("../migrations/*.sql", { query: "?raw", import: "default", eager: true }),
 )
   .sort(([a], [b]) => a.localeCompare(b))
-  .map(([, sql]) => sql as string);
+  .map(([name, sql]) => ({ name, sql: sql as string }));
 
 /**
  * Applies the real migration files to the test database.
@@ -79,19 +79,18 @@ export function splitMigration(sql: string): string[] {
 }
 
 export async function migrate(): Promise<void> {
-  const statements = migrations.flatMap(splitMigration);
-  for (const statement of statements) {
-    try {
-      await testEnv.DB.prepare(statement).run();
-    } catch (error) {
-      // The schema outlives a single test file, so `migrate` runs against a
-      // database that may already be up to date. `CREATE TABLE IF NOT EXISTS`
-      // says so itself; `ALTER TABLE ADD COLUMN` has no such spelling and fails
-      // the second time. Swallowing exactly that one message keeps the harness
-      // idempotent without turning it into something that ignores real schema
-      // errors.
-      if (!(error instanceof Error) || !/duplicate column name/i.test(error.message)) throw error;
-    }
+  await testEnv.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS test_migrations(name TEXT PRIMARY KEY)",
+  ).run();
+  for (const { name, sql } of migrations) {
+    const applied = await testEnv.DB.prepare("SELECT 1 FROM test_migrations WHERE name=?")
+      .bind(name)
+      .first();
+    if (applied) continue;
+    await testEnv.DB.batch([
+      ...splitMigration(sql).map((statement) => testEnv.DB.prepare(statement)),
+      testEnv.DB.prepare("INSERT INTO test_migrations(name) VALUES (?)").bind(name),
+    ]);
   }
   await reset();
 }
@@ -99,8 +98,8 @@ export async function migrate(): Promise<void> {
 /**
  * Empties every table between tests.
  *
- * The migration is `CREATE TABLE IF NOT EXISTS`, so the schema survives from
- * one test to the next — which is what makes a leftover row from a previous
+ * The schema survives from one test to the next, which is what makes a leftover
+ * row from a previous
  * test look like a bug in the one that is running. Deleting in child-first
  * order keeps the foreign keys satisfied on the way down.
  */

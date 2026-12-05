@@ -43,6 +43,7 @@ export interface TicketCreatedRef {
   /** Both on by default. Inbound mail turns email off: the operator already
    * has the mail itself. */
   channels?: { email?: boolean; push?: boolean; discord?: boolean };
+  hub?: { fallbackTicketUrlTemplate: string };
 }
 
 /**

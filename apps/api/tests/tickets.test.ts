@@ -1,10 +1,24 @@
 import type { Result, SupportThreadDetail } from "@inquiry-platform/core";
 import { defaultSlaGoals, slaClock, ticketPriority } from "@inquiry-platform/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import migration from "../migrations/0006_ticket_core.sql?raw";
 import receiptMigration from "../migrations/0008_report_receipt_first_response.sql?raw";
 import { TicketService } from "../src/domain/ticket-service";
 import { admin, appActor, harness, seedApp, splitMigration } from "./harness";
+
+/** Migration simulations temporarily install an old schema in the shared test database. */
+async function disableTicketTriggers(db: D1Database) {
+  const { results } = await db
+    .prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'ticket_%'")
+    .all<{ name: string; sql: string }>();
+  const drops = () => results.map(({ name }) => db.prepare(`DROP TRIGGER IF EXISTS "${name}"`));
+  onTestFinished(async () => {
+    await db.batch([...drops(), ...results.map(({ sql }) => db.prepare(sql))]);
+  });
+  const disable = () => db.batch(drops());
+  await disable();
+  return disable;
+}
 
 function value<T>(r: Result<T>): T {
   if (!r.ok) throw Error(JSON.stringify(r.error));
@@ -271,10 +285,7 @@ describe("Ticket operations", () => {
   it("backfills old statuses and safely replays without losing operator edits", async () => {
     const h = await harness(),
       app = await seedApp(h);
-    const triggers = await h.db
-      .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'ticket_%'")
-      .all<{ name: string }>();
-    for (const t of triggers.results) await h.db.prepare(`DROP TRIGGER ${t.name}`).run();
+    await disableTicketTriggers(h.db);
     const a = value<SupportThreadDetail>(
       await h.support.createThread(
         { source: "web_form", appSlug: "orbit", subject: "old", bodyText: "legacy body" },
@@ -465,10 +476,7 @@ it("requires the moderation domain to close even an unsigned report", async () =
 it("maps every legacy support status without changing the source records", async () => {
   const h = await harness();
   await seedApp(h);
-  const triggers = await h.db
-    .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'ticket_%'")
-    .all<{ name: string }>();
-  for (const trigger of triggers.results) await h.db.prepare(`DROP TRIGGER ${trigger.name}`).run();
+  const disableTriggers = await disableTicketTriggers(h.db);
   const mappings = [
     ["open", "NEW", null],
     ["pending_user", "WAITING_CUSTOMER", null],
@@ -502,10 +510,8 @@ it("maps every legacy support status without changing the source records", async
       await h.db.prepare("SELECT status FROM support_threads WHERE id=?").bind(thread.id).first(),
     ).toEqual({ status: oldStatus });
     // Disable the newly installed input bridge again to simulate the next old row.
-    for (const trigger of triggers.results)
-      await h.db.prepare(`DROP TRIGGER ${trigger.name}`).run();
+    await disableTriggers();
   }
-  for (const statement of splitMigration(migration)) await h.db.prepare(statement).run();
 });
 
 it("rejects concurrent stale changes without writing phantom events", async () => {

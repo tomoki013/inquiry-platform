@@ -8,6 +8,13 @@ import { fail, newId, ok } from "@inquiry-platform/core";
 import { privateText } from "../privacy/crypto";
 import type { Scope } from "./scope";
 
+type NotificationIntent = {
+  ticketId: string;
+  category: string;
+  channels?: { email?: boolean; push?: boolean; discord?: boolean };
+  hub?: { fallbackTicketUrlTemplate: string };
+};
+
 export type JobKind = OperatorDeliveryJob["kind"];
 export interface JobRow {
   id: string;
@@ -61,13 +68,9 @@ export class DeliveryJobs {
       )
       .bind(id, serviceId, kind, privateText(this.db, JSON.stringify(payload)), at, at, at);
   }
-  notificationStatements(ref: {
-    ticketId: string;
-    category: string;
-    channels?: { email?: boolean; push?: boolean; discord?: boolean };
-  }): D1PreparedStatement[] {
+  notificationStatements(ref: NotificationIntent): D1PreparedStatement[] {
     const at = new Date(this.clock()).toISOString();
-    return NOTIFICATION_CHANNELS.filter((channel) =>
+    const statements = NOTIFICATION_CHANNELS.filter((channel) =>
       channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false,
     ).map((channel) =>
       this.db
@@ -83,12 +86,31 @@ export class DeliveryJobs {
           ref.ticketId,
         ),
     );
+    if (ref.hub) {
+      statements.push(
+        this.db
+          .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
+          SELECT ?,t.service_id,'notification_hub',json_object(
+            'ticketId',t.id,'category',?,'project',s.slug,'ticketNumber',t.ticket_number,
+            'ticketUrlTemplate',COALESCE(NULLIF(m.ticket_url_template,''),?)
+          ),?,?,? FROM tickets t
+          JOIN services s ON s.id=t.service_id
+          LEFT JOIN app_mail_settings m ON m.app_id=s.id
+          WHERE t.id=?`)
+          .bind(
+            `notify-hub-${ref.ticketId}`,
+            ref.category,
+            ref.hub.fallbackTicketUrlTemplate,
+            at,
+            at,
+            at,
+            ref.ticketId,
+          ),
+      );
+    }
+    return statements;
   }
-  async enqueueNotification(ref: {
-    ticketId: string;
-    category: string;
-    channels?: { email?: boolean; push?: boolean; discord?: boolean };
-  }): Promise<void> {
+  async enqueueNotification(ref: NotificationIntent): Promise<void> {
     const statements = this.notificationStatements(ref);
     if (statements.length) await this.db.batch(statements);
     for (const channel of NOTIFICATION_CHANNELS)
@@ -96,6 +118,7 @@ export class DeliveryJobs {
         channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false
       )
         await this.run(`notify-${channel}-${ref.ticketId}`);
+    if (ref.hub) await this.run(`notify-hub-${ref.ticketId}`);
   }
   async run(id: string): Promise<boolean> {
     const now = this.clock(),
