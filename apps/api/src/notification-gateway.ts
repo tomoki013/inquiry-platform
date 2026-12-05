@@ -33,6 +33,11 @@ export function sharedNotificationPublisher(env: AdminCoreEnv): NotificationHub 
   };
 }
 
+export async function maintainSharedNotifications(env: AdminCoreEnv): Promise<void> {
+  const bindings = runtime(env);
+  if (bindings) await maintainNotifications(bindings);
+}
+
 /** The edge receives only these notification operations. D1 stays in Core. */
 export class NotificationGateway extends WorkerEntrypoint<AdminCoreEnv> {
   #bindings(): NotificationBindings | null {
