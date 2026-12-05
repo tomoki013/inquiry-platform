@@ -1,3 +1,5 @@
+import type { NotificationHub } from "./domain/notification-hub";
+
 /**
  * Everything the platform API Worker is given.
  *
@@ -51,6 +53,8 @@ export interface AdminCoreEnv {
    * channel; the ticket still exists and push still goes.
    */
   NOTIFICATION_EMAIL?: string;
+  /** Optional single binding for publishing registered projects’ sanitized ticket events. */
+  NOTIFICATION_HUB?: NotificationHub;
   /**
    * VAPID, for Web Push. The public key is what browsers subscribe with and
    * is not secret; the private key is. Both base64url, generated with

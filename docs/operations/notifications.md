@@ -71,3 +71,11 @@ Discord は Project の `PROJECT_MAIL_PROVIDERS` に `discordWebhookBinding: "DI
 問い合わせの受付IDを Ticket 番号に揃える場合は、同じ Project のメール設定で `ticketNumberReceipt: true` を指定する。位置は `inquiryReceiptNumberAt` で選ぶ。新規のフォーム受付、一次返信、運用画面の表示に適用される。過去のメールの UUID は返信の照合に使える。
 
 具体的な値はデプロイ側の設定に置く。API gateway は通知を送らず、Core の結果を認証済み利用者へ返すだけである。
+
+## Shared notification hub
+
+A deployment can bind `NOTIFICATION_HUB` to the notification Worker's `EventPublisher` RPC entrypoint. Configure the binding once with `props.publisher` set to the deployment's publisher ID, for example `support-core`. Apply the delivery-job migration to the platform and project databases that run Core before enabling the binding.
+
+Register each project's existing slug, label and delivery destination at the hub using its `service-register` command. Core publishes `contact.received` or `report.received` for newly created tickets. A project that is not enabled at the hub creates no notification there. Turning the integration on requires no client SDK or form changes.
+
+Core queues the notice with the ticket transaction and retries with the same event ID and payload. The payload contains only the type, ticket number and HTTPS operator link. It uses the project's configured ticket URL template or the deployment's default. The project continues to manage replies and ticket status in its existing operator client.
