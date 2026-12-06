@@ -105,30 +105,55 @@ export class SupportRepository {
       .first<ThreadRow>();
   }
 
-  /**
-   * Finds the thread an inbound mail belongs to.
-   *
-   * `In-Reply-To` first, then each `References` entry newest-last, matched
-   * against the `Message-ID`s already stored — inbound ones we received and
-   * outbound ones we sent. Subject is **not** consulted: two unrelated people
-   * writing "アプリについて" is not one conversation, and merging them would show
-   * one customer another customer's message.
-   */
-  async findThreadByHeaders(
+  /** Match a parent's actual participants and reject conflicting thread references. */
+  async matchInboundHeaders(
     inReplyTo: string | undefined,
     references: readonly string[],
-  ): Promise<string | null> {
-    const candidates = [inReplyTo, ...[...references].reverse()].filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
+    sender: string,
+    appId?: string,
+  ): Promise<{ threadId?: string; ambiguous: boolean }> {
+    const ids = [
+      ...new Set(
+        [inReplyTo, ...references].filter(
+          (id): id is string => !!id && /^<[^<>@\s]+@[^<>@\s]+>$/.test(id),
+        ),
+      ),
+    ];
+    if (!ids.length) return { ambiguous: false };
+    const from = sender.trim().toLowerCase();
+    const rows = await this.db
+      .prepare(
+        `SELECT t.id,m.direction,t.requester_email,m.sender,m.recipient,
+       (EXISTS(SELECT 1 FROM external_mail_imports i WHERE i.project_id=t.app_id AND i.thread_id=t.id)
+        OR EXISTS(SELECT 1 FROM external_mail_outbound o WHERE o.project_id=t.app_id AND o.thread_id=t.id AND o.state<>'draft')) AS external
+       FROM support_messages m JOIN support_threads t ON t.id=m.thread_id
+       WHERE m.provider_message_id IN (${ids.map(() => "?").join(",")})
+         AND (? IS NULL OR t.app_id=?) AND m.direction IN ('inbound','outbound')
+       LIMIT 100`,
+      )
+      .bind(...ids, appId ?? null, appId ?? null)
+      .all<{
+        id: string;
+        direction: string;
+        requester_email: string;
+        sender: string | null;
+        recipient: string | null;
+        external: number;
+      }>();
+    if (rows.results.length === 100) return { ambiguous: true };
+    const threads = new Set(rows.results.map((row) => row.id));
+    const matches = rows.results.some((row) =>
+      [
+        row.requester_email,
+        ...(row.direction === "inbound" ? [row.sender] : []),
+        ...(row.recipient ?? "").split(","),
+      ].some((address) => address?.trim().toLowerCase() === from),
     );
-    for (const candidate of candidates) {
-      const row = await this.db
-        .prepare("SELECT thread_id FROM support_messages WHERE provider_message_id = ? LIMIT 1")
-        .bind(candidate)
-        .first<{ thread_id: string }>();
-      if (row) return row.thread_id;
-    }
-    return null;
+    const managed = rows.results.some((row) => row.external === 1);
+    if (threads.size > 1 || (managed && !matches)) return { ambiguous: true };
+    return threads.size === 1
+      ? { threadId: rows.results[0]?.id, ambiguous: false }
+      : { ambiguous: false };
   }
 
   async messageExists(
@@ -429,10 +454,10 @@ export class SupportRepository {
   async threadReferences(threadId: string): Promise<{ references: string[]; inReplyTo?: string }> {
     const { results } = await this.db
       .prepare(
-        `SELECT provider_message_id, direction, transport_id, message_id_checked_at FROM support_messages
-          WHERE thread_id = ? AND provider_message_id IS NOT NULL
-            AND direction IN ('inbound','outbound')
-          ORDER BY created_at, rowid`,
+        `SELECT m.provider_message_id,m.direction,m.transport_id,m.message_id_checked_at,i.references_json
+          FROM support_messages m LEFT JOIN external_mail_imports i ON i.message_id=m.id AND i.thread_id=m.thread_id
+          WHERE m.thread_id = ? AND m.provider_message_id IS NOT NULL
+            AND m.direction IN ('inbound','outbound') ORDER BY m.created_at,m.rowid`,
       )
       .bind(threadId)
       .all<{
@@ -440,6 +465,7 @@ export class SupportRepository {
         direction: string;
         transport_id: string | null;
         message_id_checked_at: string | null;
+        references_json: string | null;
       }>();
 
     const valid = results.filter(
@@ -447,7 +473,24 @@ export class SupportRepository {
         /^<[^<>\s]+@[^<>\s]+>$/.test(row.provider_message_id) &&
         (row.direction === "inbound" || !row.transport_id || row.message_id_checked_at !== null),
     );
-    const references = valid.map((row) => row.provider_message_id).slice(-50);
+    const references = [
+      ...new Set(
+        valid.flatMap((row) => {
+          let parents: string[] = [];
+          try {
+            const raw = JSON.parse(row.references_json ?? "[]") as unknown;
+            if (Array.isArray(raw))
+              parents = raw.filter(
+                (id): id is string =>
+                  typeof id === "string" && id.length <= 998 && /^<[^<>@\s]+@[^<>@\s]+>$/.test(id),
+              );
+          } catch {
+            // Older rows and unavailable original metadata still have their own Message-ID.
+          }
+          return [...parents, row.provider_message_id];
+        }),
+      ),
+    ].slice(-50);
     return { references, inReplyTo: references[references.length - 1] };
   }
 

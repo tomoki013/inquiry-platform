@@ -6,6 +6,11 @@
  * route handler cannot reach it either.
  */
 export interface AdminCoreEnv {
+  EXTERNAL_MAIL_OPERATORS?: unknown;
+  EXTERNAL_MAIL_IDENTITIES?: unknown;
+  EXTERNAL_MAIL_EVENT_SINK?: Fetcher;
+  EXTERNAL_MAIL_RETENTION_DAYS?: unknown;
+
   DB: D1Database;
   PII_ENCRYPTION_KEYS?: string;
   PII_HASH_KEY?: string;

@@ -1,4 +1,5 @@
 import type { Context, Next } from "hono";
+import { externalMailConsole } from "./access";
 import type { AdminWebEnv } from "./env";
 import { failure } from "./http";
 
@@ -37,6 +38,13 @@ export async function requireSafeMutation(
     return undefined;
   }
 
+  if (
+    externalMailConsole(c.req.raw, c.env) &&
+    c.req.header("Origin") !== new URL(c.req.url).origin
+  ) {
+    return failure(c, { code: "FORBIDDEN", message: "この操作は許可されていません。" }, 403);
+  }
+
   const hasTokenHeader =
     c.req.header("Cf-Access-Jwt-Assertion") !== undefined ||
     c.req.header("Authorization")?.startsWith("Bearer ") === true;
@@ -54,10 +62,18 @@ export async function requireSafeMutation(
   // JSON only. A form post cannot be sent cross-site with this content type
   // without a preflight, and this API emits no CORS headers.
   const contentType = c.req.header("Content-Type")?.split(";")[0]?.trim().toLowerCase();
-  if (c.req.method !== "DELETE" && contentType !== "application/json") {
+  const mailUpload =
+    c.req.method === "PUT" && /^\/api\/external-mail\/[^/]+\/imports\/[^/]+\/eml$/.test(c.req.path);
+  if (
+    c.req.method !== "DELETE" &&
+    contentType !== (mailUpload ? "message/rfc822" : "application/json")
+  ) {
     return failure(
       c,
-      { code: "VALIDATION_ERROR", message: "Content-Type は application/json のみです。" },
+      {
+        code: "VALIDATION_ERROR",
+        message: "この操作では指定された Content-Type を使用してください。",
+      },
       400,
     );
   }

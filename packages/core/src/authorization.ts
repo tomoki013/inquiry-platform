@@ -94,6 +94,37 @@ export function permissionFor(method: string, pathname: string): AdminPermission
   const verb = method.toUpperCase();
   if (/^\/api\/inquiry-sharing\/[^/]+\/[^/]+$/.test(pathname))
     return verb === "GET" || verb === "POST" ? "support:reply" : null;
+  if (/^\/api\/external-mail(?:\/|$)/.test(pathname)) {
+    if (/^\/api\/external-mail\/[^/]+\/conversations$/.test(pathname))
+      return READ_METHODS.has(verb) ? "support:read" : null;
+    if (/^\/api\/external-mail\/[^/]+\/conversations\/[^/]+\/read$/.test(pathname))
+      return verb === "PUT" ? "support:read" : null;
+    const outbound =
+      /^\/api\/external-mail\/[^/]+\/(identities|outbound|outbound\/[^/]+\/(send|retry))$/.exec(
+        pathname,
+      );
+    if (outbound) {
+      const [, route, action] = outbound;
+      return (READ_METHODS.has(verb) && !action) ||
+        (verb === "PUT" && route === "outbound") ||
+        (verb === "POST" && action)
+        ? "support:reply"
+        : null;
+    }
+    const imports =
+      /^\/api\/external-mail\/[^/]+\/imports(?:\/([^/]+)(?:\/(approve|eml|relink))?)?$/.exec(
+        pathname,
+      );
+    if (!imports) return null;
+    const [, id, operation] = imports;
+    if (!operation && READ_METHODS.has(verb)) return "support:read";
+    if (!id && verb === "POST") return "support:manage";
+    if (id && !operation && verb === "DELETE") return "support:manage";
+    if ((operation === "approve" || operation === "relink") && verb === "POST")
+      return "support:manage";
+    if (operation === "eml" && verb === "PUT") return "support:manage";
+    return null;
+  }
   if (pathname.startsWith("/api/notifications/") || pathname === "/api/notifications") {
     return READ_METHODS.has(verb) || WRITE_METHODS.has(verb) ? "self:notifications" : null;
   }

@@ -29,6 +29,7 @@ export class InboundJobs {
       attachmentId: string,
     ) => Promise<string>,
     private readonly features?: ProjectFeatures,
+    private readonly reviewMail?: (projectSlug: string, bytes: Uint8Array) => Promise<boolean>,
   ) {}
   private async service(projectSlug: string): Promise<string> {
     if (projectSlug) {
@@ -82,9 +83,10 @@ export class InboundJobs {
     if (!object) throw new DeliveryError("RAW_MAIL_MISSING");
     if (Date.now() - Date.parse(object.customMetadata?.createdAt ?? "") > RETENTION)
       throw new DeliveryError("MAIL_EXPIRED");
+    const raw = await object.arrayBuffer();
     let parsed: Awaited<ReturnType<typeof parseInboundEmail>>;
     try {
-      parsed = await parseInboundEmail(await object.arrayBuffer());
+      parsed = await parseInboundEmail(raw);
     } catch {
       throw new DeliveryError("MAIL_PARSE_FAILED");
     }
@@ -107,6 +109,15 @@ export class InboundJobs {
     );
     if (!result.ok) {
       if (result.error.code === "FORBIDDEN") return () => bucket.delete(payload.key);
+      if (
+        result.error.code === "CONFLICT" &&
+        result.error.fields?.threading &&
+        payload.projectSlug
+      ) {
+        if (await this.reviewMail?.(payload.projectSlug, new Uint8Array(raw)))
+          return () => bucket.delete(payload.key);
+        throw new DeliveryError("MAIL_THREAD_REVIEW_REQUIRED");
+      }
       throw new DeliveryError("MAIL_INGEST_FAILED");
     }
     const attachmentDb = this.attachmentDb

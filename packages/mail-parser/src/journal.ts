@@ -2,7 +2,10 @@ export const INBOUND_PREFIX = "inbound-jobs/";
 export const MAX_INBOUND_BYTES = 5 * 1024 * 1024;
 
 /** Bound the stream itself, even when a sender's declared size is inaccurate. */
-export async function readInboundBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+export async function readInboundBytes(
+  stream: ReadableStream<Uint8Array>,
+  limit = MAX_INBOUND_BYTES,
+): Promise<Uint8Array> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -11,7 +14,7 @@ export async function readInboundBytes(stream: ReadableStream<Uint8Array>): Prom
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_INBOUND_BYTES) {
+      if (size > limit) {
         await reader.cancel();
         throw new RangeError("MAIL_TOO_LARGE");
       }

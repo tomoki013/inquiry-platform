@@ -10,6 +10,7 @@ import type { Hono } from "hono";
 import type { AdminWebEnv } from "../env";
 import { failure, requestId, respond } from "../http";
 import { actorFor, inquiryShareCore } from "../identity";
+import { boundedMailJson, readInboundBytes } from "./upload";
 
 type Variables = { identity: AdminIdentity; core: AdminWebEnv["ADMIN_CORE"] };
 export type AdminApi = Hono<{ Bindings: AdminWebEnv; Variables: Variables }>;
@@ -26,6 +27,155 @@ export type AdminApi = Hono<{ Bindings: AdminWebEnv; Variables: Variables }>;
  */
 export function registerApiRoutes(app: AdminApi): void {
   const actor = (c: { get: (k: "identity") => AdminIdentity }) => actorFor(c.get("identity"));
+
+  const mailActor = (c: { get: (k: "identity") => AdminIdentity }) => {
+    const identity = c.get("identity");
+    return {
+      id: identity.id,
+      canReview: can(identity.role, "support:manage"),
+      canQuarantine: can(identity.role, "platform:configure"),
+    };
+  };
+  app.get("/api/external-mail/:project/conversations", async (c) =>
+    respond(
+      c,
+      await c
+        .get("core")
+        .externalMailConversations(c.req.param("project"), mailActor(c), c.req.query()),
+    ),
+  );
+  app.put("/api/external-mail/:project/conversations/:id/read", async (c) =>
+    respond(
+      c,
+      await c
+        .get("core")
+        .externalMailConversations(c.req.param("project"), mailActor(c), {}, c.req.param("id")),
+    ),
+  );
+  app.get("/api/external-mail/:project/imports", async (c) =>
+    respond(
+      c,
+      await c
+        .get("core")
+        .externalMailImport(c.req.param("project"), mailActor(c), { kind: "list" }),
+    ),
+  );
+  app.get("/api/external-mail/:project/imports/:id", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "detail",
+        id: c.req.param("id"),
+      }),
+    ),
+  );
+  app.post("/api/external-mail/:project/imports", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "manual",
+        input: await boundedMailJson(c.req.raw),
+      }),
+    ),
+  );
+  app.put("/api/external-mail/:project/imports/:id/eml", async (c) => {
+    const bytes = await readInboundBytes(c.req.raw.body);
+    if (!bytes)
+      return failure(
+        c,
+        { code: "VALIDATION_ERROR", message: "メールサイズが上限を超えています。" },
+        413,
+      );
+    return respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "upload",
+        id: c.req.param("id"),
+        bytes,
+      }),
+    );
+  });
+  app.post("/api/external-mail/:project/imports/:id/approve", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "approve",
+        id: c.req.param("id"),
+        input: await body(c),
+      }),
+    ),
+  );
+  app.post("/api/external-mail/:project/imports/:id/relink", async (c) => {
+    const input = await body(c);
+    return respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "relink",
+        id: c.req.param("id"),
+        threadId: typeof input.threadId === "string" ? input.threadId : "",
+      }),
+    );
+  });
+  app.delete("/api/external-mail/:project/imports/:id", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailImport(c.req.param("project"), mailActor(c), {
+        kind: "discard",
+        id: c.req.param("id"),
+      }),
+    ),
+  );
+
+  const sendActor = (c: { get: (k: "identity") => AdminIdentity }) => {
+    const identity = c.get("identity");
+    return { id: identity.id, canSend: can(identity.role, "support:reply") };
+  };
+  app.get("/api/external-mail/:project/identities", async (c) =>
+    respond(
+      c,
+      await c
+        .get("core")
+        .externalMailOutbound(c.req.param("project"), sendActor(c), { kind: "identities" }),
+    ),
+  );
+  app.get("/api/external-mail/:project/outbound", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailOutbound(c.req.param("project"), sendActor(c), {
+        kind: "list",
+        threadId: c.req.query("threadId"),
+      }),
+    ),
+  );
+  app.put("/api/external-mail/:project/outbound", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailOutbound(c.req.param("project"), sendActor(c), {
+        kind: "draft",
+        input: await boundedMailJson(c.req.raw, 12 * 1024 * 1024),
+      }),
+    ),
+  );
+  app.post("/api/external-mail/:project/outbound/:id/send", async (c) => {
+    const input = await body(c);
+    return respond(
+      c,
+      await c.get("core").externalMailOutbound(c.req.param("project"), sendActor(c), {
+        kind: "send",
+        id: c.req.param("id"),
+        revision: Number(input.revision),
+      }),
+    );
+  });
+  app.post("/api/external-mail/:project/outbound/:id/retry", async (c) =>
+    respond(
+      c,
+      await c.get("core").externalMailOutbound(c.req.param("project"), sendActor(c), {
+        kind: "retry",
+        id: c.req.param("id"),
+      }),
+    ),
+  );
 
   // Machine-readable discovery for every consumer. This is deliberately a
   // contract descriptor, not a UI/session bootstrap response.

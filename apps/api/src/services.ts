@@ -11,6 +11,7 @@ import { TemplateRepository } from "./db/templates";
 import { AppService } from "./domain/app-service";
 import { DashboardService } from "./domain/dashboard-service";
 import { DeliveryError, DeliveryJobs } from "./domain/delivery-jobs";
+import { ExternalMailImports } from "./domain/external-mail-imports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
 import { postDiscordNotification } from "./domain/notification-discord";
@@ -44,6 +45,7 @@ function buildLocalServices(
   env: AdminCoreEnv,
   schedule: (work: Promise<unknown>) => void,
   registry?: ProjectRegistry,
+  reviewMail?: (projectSlug: string, bytes: Uint8Array) => Promise<boolean>,
 ) {
   const branding = parseBranding(env.BRANDING);
   const features = projectFeatures(env.PROJECT_FEATURES);
@@ -203,6 +205,7 @@ function buildLocalServices(
       return own.some((candidate) => candidate?.trim().toLowerCase() === sender);
     },
     (appId) => delivery(appId).ticketNumberReceipt === true,
+    (appId) => !!env.EXTERNAL_MAIL_OPERATORS && Object.hasOwn(env.EXTERNAL_MAIL_OPERATORS, appId),
   );
 
   inbound = new InboundJobs(
@@ -215,6 +218,7 @@ function buildLocalServices(
       ? (message, thread, attachment) => namespacedSupportKey(registry, message, thread, attachment)
       : undefined,
     features,
+    reviewMail,
   );
 
   replyService = new ReplyService(env.DB, support, supportService, templates, apps, audit, mail, {
@@ -291,6 +295,7 @@ export function buildServices(
   scope?: Scope | Promise<Scope>,
 ) {
   const cipher = privateCipher(env);
+  const bindings = env;
   env = {
     ...env,
     DB: privateDatabase(env.DB, cipher),
@@ -298,7 +303,12 @@ export function buildServices(
   };
   const registry = new ProjectRegistry(env.DB, cipher);
   const db = privateDatabase(aggregateDatabase(registry, scope), cipher, "platform", false);
-  const base = buildLocalServices({ ...env, DB: db }, schedule, registry);
+  const reviewMail = async (projectSlug: string, bytes: Uint8Array) => {
+    if (bindings.EXTERNAL_MAIL_OPERATORS === undefined) return false;
+    const imports = new ExternalMailImports(bindings, registry);
+    return (await imports.reviewDirectMail(projectSlug, bytes)).ok;
+  };
+  const base = buildLocalServices({ ...env, DB: db }, schedule, registry, reviewMail);
   const tickets = new TicketService(db, base.moderation, base.features);
   const missing = () => fail("NOT_FOUND", "対象が見つかりません。");
   type Selector = (...args: unknown[]) => Promise<D1Database | null>;

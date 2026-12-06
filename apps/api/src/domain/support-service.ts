@@ -23,6 +23,7 @@ import type { AppRepository } from "../db/apps";
 import type { AuditRepository } from "../db/audit";
 import type { SupportRepository } from "../db/support";
 import type { ProjectFeatures } from "../project-features";
+import { mailEvent } from "./external-mail-events";
 import { internalFailure, notFound, validationFailure } from "./failures";
 import type { NotificationHook } from "./notification-service";
 import { Scope } from "./scope";
@@ -65,6 +66,7 @@ export class SupportService {
      */
     private readonly ownSender?: (address: string, appId: string | undefined) => Promise<boolean>,
     private readonly numberedReceipt?: (appId: string | undefined) => boolean,
+    private readonly externalMailEnabled?: (serviceId: string) => boolean,
   ) {}
 
   private async featureProject(appId: string | undefined) {
@@ -116,9 +118,17 @@ export class SupportService {
       // open a new inquiry from ourselves, or add our words as the person's.
       if (await this.ownSender?.(input.from, appId))
         return fail("FORBIDDEN", "このサービス自身のアドレスから届いたメールは取り込みません。");
+      const header = await this.support.matchInboundHeaders(
+        input.inReplyTo,
+        input.references,
+        input.from,
+        appId,
+      );
       const existingThreadId =
-        (await this.support.findThreadByHeaders(input.inReplyTo, input.references)) ??
-        (await findInboundReplyThread(this.db, { ...input, appId }, this.numberedReceipt));
+        header.threadId ??
+        (header.ambiguous
+          ? undefined
+          : await findInboundReplyThread(this.db, { ...input, appId }, this.numberedReceipt));
 
       const threadId = existingThreadId ?? newId();
       const messageId = newId();
@@ -133,6 +143,8 @@ export class SupportService {
       const config = this.features?.(serviceId, existing?.report_id ? "report" : "inquiry");
       if (config?.enabled === false || config?.inbound === false)
         return fail("FORBIDDEN", "この受付先ではメールの取り込みを利用できません。");
+      if (header.ambiguous)
+        return fail("CONFLICT", "返信先の会話を確認してください。", { threading: "review" });
       if (!existingThreadId && config?.newFromEmail === false)
         return fail("FORBIDDEN", "メールからの新規問い合わせ受付は無効です。");
 
@@ -210,6 +222,16 @@ export class SupportService {
             channels: { email: false },
           }) ?? []),
         );
+      if (serviceId && this.externalMailEnabled?.(serviceId))
+        statements.push(
+          mailEvent(
+            this.db,
+            serviceId,
+            existingThreadId ? "reply_received" : "received",
+            messageId,
+            threadId,
+          ),
+        );
       await this.db.batch(statements);
       // The operator already receives the inbound email. Send only the
       // non-email channels configured for the project.
@@ -220,7 +242,13 @@ export class SupportService {
           category: "inquiry",
           channels: { email: false },
         });
-        if (!input.automated && config?.receipt !== false) this.opened?.(threadId);
+        if (
+          !input.automated &&
+          !input.inReplyTo &&
+          !input.references.length &&
+          config?.receipt !== false
+        )
+          this.opened?.(threadId);
       }
       return ok({ threadId, messageId, duplicate: false, newThread: !existingThreadId });
     } catch (error) {

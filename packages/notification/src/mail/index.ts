@@ -47,6 +47,9 @@ export interface SupportReplyMail extends BaseMail {
   alsoTo?: string[];
   /** Everybody else on the conversation; a reply goes to all of them. */
   cc?: string[];
+  bcc?: string[];
+  externalDeliveryId?: string;
+  attachments?: Array<{ filename: string; content: string }>;
   /** The `Message-ID` to send under, chosen by the caller so it is known
    * before the provider answers: the next reply's `In-Reply-To` and the
    * customer's answer are matched against it. */
