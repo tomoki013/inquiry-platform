@@ -1029,8 +1029,10 @@ describe("external mail import review", () => {
         bodyText: "Original inquiry body",
       }),
       supportDb
-        .prepare("UPDATE tickets SET status='CLOSED',closed_at=? WHERE id IN (?,?)")
-        .bind(old, other, accepted.value.threadId),
+        .prepare(
+          "UPDATE tickets SET status='CLOSED',resolution='RESOLVED',closed_at=?,resolved_at=? WHERE id IN (?,?)",
+        )
+        .bind(old, old, other, accepted.value.threadId),
     ]);
     await expireExternalMailBodies(
       { ...env, EXTERNAL_MAIL_RETENTION_DAYS: { [project]: 365 } },
