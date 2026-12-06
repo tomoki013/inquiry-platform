@@ -4,13 +4,14 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["./worker-configuration.d.ts"],
+    "types": ["./.cloudflare/types/index.d.ts"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true
   },
-  "include": ["src/worker/**/*.ts", "worker-configuration.d.ts"]
+  "include": ["src/worker/**/*.ts", ".cloudflare/types/index.d.ts"]
 }

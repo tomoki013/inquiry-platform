@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      config: true,
       miniflare: {
         // See apps/mail-ingress/vitest.config.ts: the binding names a real
         // Worker, and these tests supply their own fake in its place.

@@ -52,7 +52,7 @@ live beside the types they describe.
 pnpm install
 pnpm --filter @inquiry-platform/api migrate:local
 pnpm --filter @inquiry-platform/api seed seed/example.ts > /tmp/seed.sql
-pnpm --filter @inquiry-platform/api exec wrangler d1 execute DB --local --file /tmp/seed.sql
+pnpm --filter @inquiry-platform/api exec cf d1 raw 00000000-0000-4000-8000-000000000000 --local --sql "$(cat /tmp/seed.sql)"
 ```
 
 Then, in three terminals:

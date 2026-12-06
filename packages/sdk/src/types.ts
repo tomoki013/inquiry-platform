@@ -120,7 +120,7 @@ export interface IntakeApi {
 export type IntakeBinding = IntakeApi & { fetch: typeof fetch };
 
 /**
- * What the binding's `props` must say (in the project's `wrangler.jsonc`).
+ * What the binding's `props` must say (in the project's Worker configuration).
  * The platform refuses a binding without them.
  */
 export interface IntakeProps {

@@ -5,7 +5,7 @@ import type { CreateAppInput, ReplyTemplateCategory } from "@inquiry-platform/co
  * and where contacts that belong to no Project are filed.
  *
  * The platform ships none of its own. A deployment keeps this file next to its
- * own `wrangler.jsonc` copies, outside this repository, and turns it into SQL
+ * own `*.config.ts` files, outside this repository, and turns it into SQL
  * with `pnpm --filter @inquiry-platform/api seed <path>`. `seed/example.ts` is
  * a working example.
  *

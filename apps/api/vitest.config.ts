@@ -17,7 +17,7 @@ for (const file of readdirSync(new URL("./migrations/", import.meta.url))) {
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      config: true,
       miniflare: {
         // Every test file gets its own database, applied from `migrations/` by
         // `tests/harness.ts`, so nothing leaks between suites.

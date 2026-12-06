@@ -53,7 +53,7 @@
 ### 1.6 テスト・CI・デプロイ
 
 - `pnpm run ci`（biome + tsc + vitest + build）。2026-10-10 時点で api 173 passed / 1 expected fail、他 package も全通過。
-- `scripts/deploy.mjs <dir> check|migrate|seed|deploy`。デプロイ設定はデプロイ側リポジトリ。`cf` CLI は未導入（`wrangler` を `pnpm` 経由で使用）。
+- `scripts/deploy.mjs <dir> check|migrate|seed|deploy`。デプロイ設定はデプロイ側リポジトリ。Cloudflare 操作は `cf` CLI（v0.20.2〜。D1 export だけ `wrangler`）。
 - 復旧: D1 export + 直前 tag で再デプロイ。migration は forward-only。
 
 ## 2. 指示書との差分
@@ -93,6 +93,6 @@
 | メール | Project ごとに `app_mail_settings`（送信元・通知先）、`PROJECT_MAIL_PROVIDERS`（専用送信キー）、`APP_MAIL_ROUTES`（受信アドレス → Project と転送先）で分ける（現行の仕組み） |
 | ディレクトリ名・実在名 | 既存名を維持。製品固有の実装は各製品のリポジトリ（AGENTS.md 規則 1） |
 | status 語彙 | 内部 8 値を維持し、契約で写像する |
-| CLI | `wrangler` のまま |
+| CLI | `cf`（`wrangler` は cf のビルドと D1 export、SQL splitter のために devDependency に残る） |
 
 製品別 D1 を前提にした差分（G1〜G3、§3 の Control Plane・製品別 Worker の分類）は採らない。§2 のその他の差分（G6 以降）は、必要になった時点で個別に扱う。

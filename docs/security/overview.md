@@ -6,7 +6,7 @@
 |---|---|---|
 | 認証 | Cloudflare Access + Worker での JWT 再検証（aud / iss / exp / 署名）。未設定なら全拒否 | `apps/admin/src/worker/access.ts`, `identity.ts` |
 | 認可 | 業務権限（viewer / operator / admin / support / moderator）× permission。全 `/api/*` に適用、未知メソッドは拒否、未設定 role は viewer | `packages/core/src/authorization.ts`, `apps/admin/src/worker/index.ts` |
-| 管理 API と公開 API の分離 | Operator API は Access 背後の gateway のみ。Core は route・`workers.dev` なし、Service Binding のみ | `apps/*/wrangler.jsonc` |
+| 管理 API と公開 API の分離 | Operator API は Access 背後の gateway のみ。Core は route・`workers.dev` なし、Service Binding のみ | `apps/*/cloudflare.config.ts` |
 | API-only gateway | HTML、静的 asset、PWA、UI fallback を提供しない。全入口を同じ認証・認可 middleware に通す | `apps/admin/src/worker/index.ts` |
 | CSRF / API client | Cookie 認証の変更系は Origin 一致 + `application/json`。Bearer / Access assertion の API client は JSON のみ。CORS ヘッダは出さない | `apps/admin/src/worker/security.ts`, `access.ts` |
 | XSS | CSP・`nosniff` 等を全応答に付与。HTML メールはエスケープのみで生成、画像はデプロイ設定のロゴ 1 枚だけ | `security.ts`, `packages/notification/src/mail/html.ts` |

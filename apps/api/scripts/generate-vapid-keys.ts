@@ -1,8 +1,8 @@
 /**
  * Prints a fresh VAPID key pair, once, for the operator to put in place:
  *
- *   VAPID_PUBLIC_KEY  → `vars` in wrangler.jsonc (not secret; browsers get it)
- *   VAPID_PRIVATE_KEY → `wrangler secret put VAPID_PRIVATE_KEY`
+ *   VAPID_PUBLIC_KEY  → `bindings.text` in the deployment's api.config.ts (not secret; browsers get it)
+ *   VAPID_PRIVATE_KEY → `cf workers secrets update VAPID_PRIVATE_KEY --worker <core> --type secret_text`
  *
  * Rotating the pair invalidates every existing subscription: clients hold the
  * public key they subscribed with and the push services refuse a token signed

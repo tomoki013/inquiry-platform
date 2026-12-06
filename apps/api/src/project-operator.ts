@@ -148,7 +148,7 @@ const REOPEN_STEPS: Partial<Record<TicketStatus, TicketStatus[]>> = {
  * trusts through Cloudflare Access; this entrypoint serves a project that
  * runs its own admin and has already decided who may use it. Which projects a
  * binding may operate is fixed in the binding (`props` in the project's
- * wrangler config), so nothing has to be added to the gateway or its Access
+ * Worker config), so nothing has to be added to the gateway or its Access
  * application for a project to manage its tickets.
  *
  * Every rule stays in Core: the state machine, SLA, audit, reply guards and

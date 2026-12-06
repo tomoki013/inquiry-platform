@@ -1,7 +1,7 @@
 import type { AdminCoreStub } from "@inquiry-platform/core";
 
 export interface AdminWebEnv {
-  /** The only binding this Worker has. See `wrangler.jsonc`. */
+  /** The only binding this Worker has. See `cloudflare.config.ts`. */
   ADMIN_CORE: AdminCoreStub;
 
   /** e.g. `example.cloudflareaccess.com`. Empty means Access is not wired up
