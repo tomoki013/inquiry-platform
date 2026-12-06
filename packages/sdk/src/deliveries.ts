@@ -7,6 +7,7 @@ export interface OperatorDeliveryJob {
     | "notification_email"
     | "notification_push"
     | "notification_discord"
+    | "notification_hub"
     | "inbound_email"
     | "failure_alert";
   state: "queued" | "running" | "failed" | "completed";

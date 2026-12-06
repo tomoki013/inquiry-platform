@@ -32,12 +32,14 @@
 | Core | `EXTERNAL_MAIL_OPERATORS` | Project ID ごとに許可された Access subject ID の配列 |
 | Core | `EXTERNAL_MAIL_IDENTITIES` | Project ID ごとに送信元の `address`、`name`、任意の `replyTo`、`signature`、`verified: true`。Resend で検証し、Project の `PROJECT_MAIL_PROVIDERS` でも許可したアドレスだけを登録する |
 | Core | `EXTERNAL_MAIL_RETENTION_DAYS` | Project ID ごとに終了した対外会話の保持日数。承認済みの値を明示する。通常の問い合わせには適用しない |
-| Core | `EXTERNAL_MAIL_EVENT_SINK` | 任意の通知用 Worker binding。受信先は `POST /events/mail` を `Idempotency-Key` で重複排除する |
+| Core | `EXTERNAL_MAIL_REVIEW_URLS` | Project ID ごとの取り込み確認画面の HTTPS URL。任意。通知には既存の共有通知基盤を使用する |
 | Gateway | `EXTERNAL_MAIL_CONSOLES` | 既存管理画面の Origin をキーに `{ audience, projectId }` を指定する。別 audience の JWT は設定済み Origin と Project の対外メール API に限って使用できる |
 | 受信 Worker | `MAIL_IMPORT_ROUTES` | Secret に `[{ address, projectSlug, operatorEmail, operatorId }]` を設定する。宛先は `import-` と 32〜64 桁のランダムな16進数から作る |
 | 受信 Worker | `MAIL_IMPORT_TRUST_CLOUDFLARE_MX` | Cloudflare が受信 MX であり、ステージングの実メッセージで先頭認証結果を確認した場合に `"true"`。それまでは設定済み操作者の転送を隔離する |
 | 既存管理画面 | Gateway binding | 初回導入先の場合は build 時に `EXTERNAL_MAIL_GATEWAY_WORKER` を設定し、`/api/external-mail/*` を Gateway に中継する |
 | 導入側 API | 署名済み Resend webhook | 新しい送信に付く `external_mail_send` タグを識別し、`Intake` の `/internal/projects/<slug>/mail-delivery-events` に結果を送る |
+
+共有通知基盤の設定は [Support 通知](notifications.md#shared-notification-hub) を参照。通常の新着には既存の受付通知、取り込み・確認・返信・失敗・バウンスには対外メールのイベントを送る。
 
 未確認・隔離の原本は、それぞれ最大30日・7日で自動削除される。終了した会話の本文・添付・送信原本の期限は Core に設定する。Resend の再試行は初回試行から23時間以内に限る。受付が確認できない送信は、期限を越えると管理画面から再試行できなくなる。
 

@@ -222,16 +222,8 @@ export class SupportService {
             channels: { email: false },
           }) ?? []),
         );
-      if (serviceId && this.externalMailEnabled?.(serviceId))
-        statements.push(
-          mailEvent(
-            this.db,
-            serviceId,
-            existingThreadId ? "reply_received" : "received",
-            messageId,
-            threadId,
-          ),
-        );
+      if (existingThreadId && serviceId && this.externalMailEnabled?.(serviceId))
+        statements.push(mailEvent(this.db, serviceId, "reply_received", messageId, threadId));
       await this.db.batch(statements);
       // The operator already receives the inbound email. Send only the
       // non-email channels configured for the project.

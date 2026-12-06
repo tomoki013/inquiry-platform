@@ -15,6 +15,7 @@ import { ExternalMailImports } from "./domain/external-mail-imports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
 import { postDiscordNotification } from "./domain/notification-discord";
+import { publishTicketNotice } from "./domain/notification-hub";
 import { NotificationService, type TicketCreatedRef } from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
 import { ReportService } from "./domain/report-service";
@@ -23,6 +24,7 @@ import { SupportService } from "./domain/support-service";
 import { TicketService } from "./domain/ticket-service";
 import { findInboundReplyThread } from "./domain/ticket-threading";
 import type { AdminCoreEnv } from "./env";
+import { sharedNotificationPublisher } from "./notification-gateway";
 import { privateCipher, privateDatabase } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { projectFeatures } from "./project-features";
@@ -66,6 +68,8 @@ function buildLocalServices(
     resolveDelivery(appId ?? env.DEFAULT_MAIL_PROJECT_ID);
 
   const vapid = lazyVapid(env);
+  const ticketUrlTemplate =
+    env.OPERATOR_TICKET_URL_TEMPLATE ?? `${env.ADMIN_ORIGIN}/tickets/{ticketNumber}`;
   const notifications = new NotificationService(
     env.DB,
     new NotificationRepository(env.DB),
@@ -81,8 +85,7 @@ function buildLocalServices(
     {
       notifyEmail: env.NOTIFICATION_EMAIL,
       from: `${env.SUPPORT_FROM_NAME} <${env.NOREPLY_EMAIL}>`,
-      ticketUrlTemplate:
-        env.OPERATOR_TICKET_URL_TEMPLATE ?? `${env.ADMIN_ORIGIN}/tickets/{ticketNumber}`,
+      ticketUrlTemplate,
       resolve: async (appId) => {
         const settings = await templates.mailSettings(appId);
         return {
@@ -125,6 +128,11 @@ function buildLocalServices(
     const channel = row.kind === "notification_email" ? "email" : "push";
     const config = features(row.service_id, payload.category === "report" ? "report" : "inquiry");
     if (!config.enabled) return;
+    if (row.kind === "notification_hub") {
+      if (!env.NOTIFICATION_HUB) throw new DeliveryError("HUB_BINDING_UNAVAILABLE");
+      await publishTicketNotice(env.NOTIFICATION_HUB, payload);
+      return;
+    }
     if (row.kind === "notification_discord") {
       const { discordBotBinding, discordWebhookBinding } = delivery(row.service_id);
       if (payload.category !== "inquiry" || (!discordBotBinding && !discordWebhookBinding)) return;
@@ -156,6 +164,10 @@ function buildLocalServices(
     const { discordBotBinding, discordWebhookBinding } = delivery(ref.appId);
     return {
       ...ref,
+      hub:
+        config.enabled && env.NOTIFICATION_HUB
+          ? { fallbackTicketUrlTemplate: ticketUrlTemplate }
+          : undefined,
       channels: {
         email: config.enabled && config.notifyEmail && ref.channels?.email !== false,
         push: config.enabled && config.notifyPush && ref.channels?.push !== false,
@@ -298,6 +310,7 @@ export function buildServices(
   const bindings = env;
   env = {
     ...env,
+    NOTIFICATION_HUB: sharedNotificationPublisher(env) ?? env.NOTIFICATION_HUB,
     DB: privateDatabase(env.DB, cipher),
     PRIVATE_FILES: env.PRIVATE_FILES ? privateBucket(env.PRIVATE_FILES, cipher) : undefined,
   };

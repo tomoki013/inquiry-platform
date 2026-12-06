@@ -4,6 +4,7 @@ import { createInquiryClient, type IntakeBinding } from "@inquiry-platform/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminCore } from "../src/index";
 import { Intake } from "../src/intake";
+import { buildServices } from "../src/services";
 import { harness, seedApp, testEnv } from "./harness";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -68,6 +69,51 @@ describe("Intake: contacts", () => {
     expect(result.ok && result.value.ticketNumber).toBeTruthy();
     // The receipt is a reference number, never the message back.
     expect(JSON.stringify(result)).not.toContain("地図が開きません");
+  });
+
+  it("publishes the same sanitized ticket notice when a delivery is retried", async () => {
+    const publish = vi.fn(async (_project: string, _event: object) => ({ status: "accepted" }));
+    publish.mockRejectedValueOnce(new Error("simulated outage"));
+    const env = { ...testEnv, NOTIFICATION_HUB: { publish } };
+    const { client, ctx } = bind(projectApi, env);
+    const submitted = await client.createContact(
+      contact({
+        subject: "Private subject",
+        email: "reader@example.com",
+        message: "Private message",
+      }),
+    );
+    await waitOnExecutionContext(ctx);
+    expect(submitted.ok).toBe(true);
+    const failed = await testEnv.DB.prepare(
+      "SELECT id,state,last_error FROM delivery_jobs WHERE kind='notification_hub'",
+    ).first<{ id: string; state: string; last_error: string }>();
+    expect(failed).toMatchObject({ state: "queued", last_error: "INTERNAL_ERROR" });
+    await testEnv.DB.prepare("UPDATE delivery_jobs SET next_attempt_at='1970-01-01' WHERE id=?")
+      .bind(failed?.id)
+      .run();
+    await buildServices(env, () => {}).jobs.drain();
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls[0]).toEqual(publish.mock.calls[1]);
+    expect(publish).toHaveBeenNthCalledWith(
+      1,
+      "prism",
+      expect.objectContaining({
+        kind: "contact.received",
+        body: expect.stringMatching(/^TK-.*\nhttps:\/\//),
+        requiresAction: true,
+      }),
+    );
+    expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Private|reader@example/);
+    const repeated = await client.createContact(
+      contact({
+        subject: "Private subject",
+        email: "reader@example.com",
+        message: "Private message",
+      }),
+    );
+    expect(repeated).toMatchObject({ ok: true, value: { duplicate: true } });
+    expect(publish).toHaveBeenCalledTimes(2);
   });
 
   it("returns the same public ticket number on retries and posts one private Discord notification", async () => {

@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SupportRepository } from "../src/db/support";
+import { dispatchExternalMailEvents } from "../src/domain/external-mail-events";
 import { ExternalMailImports } from "../src/domain/external-mail-imports";
 import { ExternalMailOutbound } from "../src/domain/external-mail-outbound";
 import { expireExternalMailBodies } from "../src/domain/external-mail-retention";
@@ -757,6 +758,19 @@ describe("external mail import review", () => {
         unread: "true",
       }),
     ).toMatchObject({ ok: true, value: { total: 0 } });
+    const publish = vi.fn(async (_project: string, _event: { body: string; kind: string }) => ({
+      status: "accepted",
+    }));
+    const settings = { ...env, NOTIFICATION_HUB: { publish } };
+    await dispatchExternalMailEvents(settings, registry);
+    await dispatchExternalMailEvents(settings, registry);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls.map(([, event]) => event.kind)).toEqual([
+      "mail.review_required",
+      "mail.imported",
+    ]);
+    expect(JSON.stringify(publish.mock.calls)).not.toContain("Imported private message");
+    expect(JSON.stringify(publish.mock.calls)).not.toContain("business@partner.example.com");
     const repo = new SupportRepository(await registry.forProject(project));
     expect(await repo.detail(accepted.value.threadId)).toMatchObject({
       source: "internal",

@@ -1,3 +1,5 @@
+import type { NotificationHub } from "./domain/notification-hub";
+
 /**
  * Everything the platform API Worker is given.
  *
@@ -8,7 +10,7 @@
 export interface AdminCoreEnv {
   EXTERNAL_MAIL_OPERATORS?: unknown;
   EXTERNAL_MAIL_IDENTITIES?: unknown;
-  EXTERNAL_MAIL_EVENT_SINK?: Fetcher;
+  EXTERNAL_MAIL_REVIEW_URLS?: Record<string, string>;
   EXTERNAL_MAIL_RETENTION_DAYS?: unknown;
 
   DB: D1Database;
@@ -56,6 +58,14 @@ export interface AdminCoreEnv {
    * channel; the ticket still exists and push still goes.
    */
   NOTIFICATION_EMAIL?: string;
+  /** Optional single binding for publishing registered projects’ sanitized ticket events. */
+  NOTIFICATION_HUB?: NotificationHub;
+  /** Shared D1 mode. Configure the publisher ID and Queue together. */
+  NOTIFICATION_PUBLISHER?: string;
+  NOTIFICATION_JOBS?: Queue;
+  NOTIFICATION_TELEGRAM_BOT_TOKEN?: string;
+  NOTIFICATION_TELEGRAM_WEBHOOK_SECRET?: string;
+  NOTIFICATION_ACTION_CONNECTIONS?: string;
   /**
    * VAPID, for Web Push. The public key is what browsers subscribe with and
    * is not secret; the private key is. Both base64url, generated with
