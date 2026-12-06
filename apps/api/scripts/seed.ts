@@ -9,7 +9,7 @@ import type { DeploymentSeed } from "../seed/types.ts";
  * The seed is a module whose default export is a `DeploymentSeed`
  * (`seed/types.ts`): that operator's own projects, reply templates, signature
  * and default service. The platform has none of its own; `seed/example.ts` is
- * an example, and a real deployment keeps its seed alongside its own Wrangler
+ * an example, and a real deployment keeps its seed alongside its own cf
  * configuration, outside this repository:
  *
  *   pnpm --filter @inquiry-platform/api seed ../my-deployment/seed.ts > seed.sql
@@ -26,8 +26,10 @@ import type { DeploymentSeed } from "../seed/types.ts";
  *   overwrites a template an operator has edited through the Operator API.** The
  *   seed is where a template starts; D1 is where it lives afterwards.
  *
- *   pnpm --filter @inquiry-platform/api exec wrangler d1 execute DB \
- *     --local --file seed.sql
+ *   pnpm --filter @inquiry-platform/api exec cf d1 raw 00000000-0000-4000-8000-000000000000 \
+ *     --local --sql "$(cat seed.sql)"
+ *
+ * A deployment applies it with `scripts/deploy.mjs <dir> seed` (one D1 batch).
  */
 const argument = process.argv[2];
 if (!argument) {

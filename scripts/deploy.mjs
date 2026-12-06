@@ -1,37 +1,37 @@
 #!/usr/bin/env node
-// Deploys this checkout with a deployment's own configuration.
+// Deploys this checkout with a deployment's own configuration, through the cf CLI.
 //
 //   node scripts/deploy.mjs <deployment-dir> check
 //   node scripts/deploy.mjs <deployment-dir> migrate
 //   node scripts/deploy.mjs <deployment-dir> seed [--dry-run]
 //   node scripts/deploy.mjs <deployment-dir> deploy <api|gateway|mail-ingress|all> [--dry-run]
 //
-// The `wrangler.jsonc` files in this repository are placeholders. A
-// deployment keeps its real ones — Worker names, D1 id, routes, addresses,
-// BRANDING — in its own repository, in one directory:
+// The `cloudflare.config.ts` files in this repository hold placeholders. A
+// deployment keeps its real configuration — Worker names, D1 id, routes,
+// addresses, BRANDING — in its own repository, in one directory:
 //
-//   <deployment-dir>/api.jsonc           required
-//   <deployment-dir>/admin.jsonc         required
-//   <deployment-dir>/mail-ingress.jsonc  optional
-//   <deployment-dir>/seed.ts             optional, a DeploymentSeed module
+//   <deployment-dir>/api.config.ts           required
+//   <deployment-dir>/admin.config.ts         required
+//   <deployment-dir>/mail-ingress.config.ts  optional
+//   <deployment-dir>/seed.ts                 optional, a DeploymentSeed module
 //
-// Each file is copied next to the placeholder it replaces, as
-// `apps/<app>/wrangler.deployment.jsonc` (git-ignored), and Wrangler is run
-// there with `--config`. Paths inside the files (`main`, `migrations_dir`) are
-// therefore relative to `apps/<app>/`, exactly as in
-// the placeholders. See docs/operations/deployment.md.
+// cf runs in apps/<app>/ with INQUIRY_DEPLOYMENT_DIR set, and that app's
+// cloudflare.config.ts then returns the deployment's file instead of the
+// placeholder (scripts/deployment-config.mts). Paths inside the files
+// (`entrypoint`) are therefore relative to `apps/<app>/`, exactly as in the
+// placeholders. See docs/operations/deployment.md.
 //
-// `check` runs `wrangler deploy --dry-run` for each configured Worker.
-// Everything else acts on the Cloudflare account Wrangler is logged in to.
+// `check` runs `cf deploy --dry-run` for each configured Worker.
+// Everything else acts on the Cloudflare account cf is logged in to.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APPS = ["api", "admin", "mail-ingress"];
-const CONFIG = "wrangler.deployment.jsonc";
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -43,7 +43,7 @@ function usage() {
       "Usage: deploy.mjs <deployment-dir> <command>",
       "  storage <prepare|copy|verify|cutover|tables> <slug> <p_prefix> [table] [batch-size] (offline SQL)",
       "  storage seal                            generate the final storage fence (offline SQL)",
-      "  check                                   wrangler deploy --dry-run for every Worker",
+      "  check                                   cf deploy --dry-run for every Worker",
       "  migrate                                 apply D1 migrations (remote)",
       "  seed [--dry-run]                        apply <deployment-dir>/seed.ts (remote)",
       "  deploy <api|gateway|mail-ingress|all> [--dry-run]",
@@ -56,32 +56,50 @@ if (!dirArg || !command) usage();
 // Relative to where the command was started, also when run through `pnpm run`.
 const deployment = resolve(process.env.INIT_CWD ?? process.cwd(), dirArg);
 const deploymentApps = APPS.filter(
-  (app) => app !== "mail-ingress" || existsSync(join(deployment, "mail-ingress.jsonc")),
+  (app) => app !== "mail-ingress" || existsSync(join(deployment, "mail-ingress.config.ts")),
 );
+// Each app's cloudflare.config.ts reads this (scripts/deployment-config.mts).
+const env = { ...process.env, INQUIRY_DEPLOYMENT_DIR: deployment };
 
 function run(cwd, bin, argv) {
   console.log(`\n$ (${cwd.slice(root.length + 1) || "."}) ${bin} ${argv.join(" ")}`);
-  const result = spawnSync(bin, argv, { cwd, stdio: "inherit" });
+  const result = spawnSync(bin, argv, { cwd, stdio: "inherit", env });
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-function stage(app) {
-  const source = join(deployment, `${app}.jsonc`);
+function appDir(app) {
+  const source = join(deployment, `${app}.config.ts`);
   if (!existsSync(source)) {
-    console.error(`Missing ${source}`);
+    const legacy = join(deployment, `${app}.jsonc`);
+    console.error(
+      existsSync(legacy)
+        ? `${legacy} is a Wrangler config; since the cf migration a deployment supplies ${app}.config.ts (docs/operations/deployment.md).`
+        : `Missing ${source}`,
+    );
     process.exit(1);
   }
-  const cwd = join(root, "apps", app);
-  copyFileSync(source, join(cwd, CONFIG));
-  return cwd;
+  return join(root, "apps", app);
 }
 
-function wrangler(app, argv) {
-  run(stage(app), "pnpm", ["exec", "wrangler", ...argv, "--config", CONFIG]);
+function cf(app, argv) {
+  run(appDir(app), "pnpm", ["exec", "cf", ...argv]);
 }
 
 function deploy(app, onlyCheck) {
-  wrangler(app, onlyCheck ? ["deploy", "--dry-run"] : ["deploy"]);
+  cf(app, onlyCheck ? ["deploy", "--dry-run"] : ["deploy"]);
+}
+
+// cf addresses D1 by id; it is the deployment's, read from its api.config.ts.
+async function databaseId() {
+  appDir("api");
+  process.env.INQUIRY_DEPLOYMENT_DIR = deployment;
+  const config = await import(pathToFileURL(join(root, "apps/api/cloudflare.config.ts")).href);
+  const id = config.default.worker.env.DB?.id;
+  if (!id) {
+    console.error(`${join(deployment, "api.config.ts")} has no D1 id for DB`);
+    process.exit(1);
+  }
+  return id;
 }
 
 switch (command) {
@@ -104,7 +122,7 @@ switch (command) {
     for (const app of deploymentApps) deploy(app, true);
     break;
   case "migrate":
-    wrangler("api", ["d1", "migrations", "apply", "DB", "--remote"]);
+    cf("api", ["d1", "migrations", "apply", await databaseId(), "--dir", "migrations"]);
     break;
   case "seed": {
     const seed = join(deployment, "seed.ts");
@@ -118,14 +136,25 @@ switch (command) {
       { cwd: join(root, "apps/api"), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
     );
     if (generated.status !== 0) process.exit(generated.status ?? 1);
-    const file = join(mkdtempSync(join(tmpdir(), "inquiry-seed-")), "seed.sql");
-    writeFileSync(file, generated.stdout);
-    console.log(`Seed SQL written to ${file}`);
+    const dir = mkdtempSync(join(tmpdir(), "inquiry-seed-"));
+    writeFileSync(join(dir, "seed.sql"), generated.stdout);
+    console.log(`Seed SQL written to ${join(dir, "seed.sql")}`);
     if (dryRun) {
       process.stdout.write(generated.stdout);
       break;
     }
-    wrangler("api", ["d1", "execute", "DB", "--remote", "--file", file]);
+    // One D1 batch, so the seed applies as a single transaction. The statements
+    // are split with the same splitter the migrations are tested against
+    // (apps/api/vitest.config.ts).
+    const { unstable_splitSqlQuery } = createRequire(join(root, "apps/api/package.json"))(
+      "wrangler",
+    );
+    const batch = join(dir, "seed.json");
+    writeFileSync(
+      batch,
+      JSON.stringify(unstable_splitSqlQuery(generated.stdout).map((sql) => ({ sql }))),
+    );
+    cf("api", ["d1", "raw", await databaseId(), "--batch", `@${batch}`]);
     break;
   }
   case "deploy": {

@@ -22,7 +22,7 @@
 | `packages/notification` | `./mail`（Resend / 未設定）と `./push`（Web Push、Web Crypto のみ） | — |
 | `packages/sdk` | Project が使う契約とクライアント（依存ゼロ） | — |
 
-`apps/*/wrangler.jsonc` はローカル開発とテスト用の参照設定で、値はすべてプレースホルダ。実際のデプロイは各自の設定ファイルで行う（[デプロイ](docs/operations/deployment.md)）。
+`apps/*/cloudflare.config.ts` はローカル開発とテスト用の参照設定で、値はすべてプレースホルダ。実際のデプロイは各自の設定ファイルで行う（[デプロイ](docs/operations/deployment.md)）。
 
 一つの共有D1内で、各ProjectのSupport・Moderationを専用テーブルセットへ分離する。
 Repositoryのコードは共通化し、管理一覧は読み取り専用の集約で扱う。移行は旧データを残して段階適用する。

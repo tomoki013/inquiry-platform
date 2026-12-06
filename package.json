@@ -18,7 +18,6 @@
     "test": "turbo run test",
     "test:watch": "turbo run test:watch",
     "migrate:local": "pnpm --filter @inquiry-platform/api run migrate:local",
-    "migrate:remote": "pnpm --filter @inquiry-platform/api run migrate:remote",
     "seed": "pnpm --filter @inquiry-platform/api run seed",
     "deployment": "node scripts/deploy.mjs"
   },

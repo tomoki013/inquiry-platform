@@ -22,16 +22,13 @@ The Project's Worker binds to the platform's `Intake` entrypoint. `props`
 decide which Projects this Worker may write for; without valid `props` every
 call is refused.
 
-```jsonc
-// wrangler.jsonc of the Project's Worker
-"services": [
-  {
-    "binding": "INQUIRY",
-    "service": "<your inquiry-core Worker name>",
-    "entrypoint": "Intake",
-    "props": { "caller": "my-api", "projects": ["my-app"], "allowUnassigned": true }
-  }
-]
+```ts
+// cloudflare.config.ts of the Project's Worker (cf CLI), in worker.env
+INQUIRY: bindings.worker({
+  worker: "<your inquiry-core Worker name>",
+  exportName: "Intake",
+  props: { caller: "my-api", projects: ["my-app"], allowUnassigned: true },
+}),
 ```
 
 ## Use

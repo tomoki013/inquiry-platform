@@ -6,7 +6,7 @@ import { z } from "zod";
  * None of this is logic: it is the deployment name exposed by the API, the
  * signature a reply ends with when a project has not set its own, and the
  * picture beside that signature. It lives in the deployment's configuration
- * (`BRANDING` in `apps/api/wrangler.jsonc`) so that nothing under `src/` names
+ * (`BRANDING` in `apps/api/cloudflare.config.ts`) so that nothing under `src/` names
  * whoever happens to run it. Per-project signatures stay where they already
  * are, in `app_mail_settings`; this is only the fallback.
  */

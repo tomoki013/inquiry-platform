@@ -6,7 +6,7 @@ export const reportDecisionSchema = z.object({
 });
 export type ReportDecision = z.infer<typeof reportDecisionSchema>;
 /** Defined in the SDK, because a project implements it. See
- * `ModerationAdapter` there and `SIGNED_MODERATION` in apps/api/wrangler.jsonc. */
+ * `ModerationAdapter` there and `SIGNED_MODERATION` in apps/api/cloudflare.config.ts. */
 export type {
   ModerationAdapter,
   ModerationProposal,

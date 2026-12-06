@@ -51,7 +51,7 @@ const taken = {
  *
  * `AdminCore` is the platform's own entrypoint and can do everything; a
  * project binds to this one instead. Which projects a binding may submit for
- * is fixed in the binding itself (`props` in the project's `wrangler.jsonc`),
+ * is fixed in the binding itself (`props` in the project's Worker configuration),
  * so a project's Worker cannot file into, or learn about, another project's
  * tickets by choosing a different slug. A binding without valid props is
  * refused outright.

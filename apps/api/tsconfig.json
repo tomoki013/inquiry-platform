@@ -4,7 +4,7 @@
     "lib": ["ES2022"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
+    "types": ["./.cloudflare/types/index.d.ts", "@cloudflare/vitest-plugin/types"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
@@ -19,6 +19,6 @@
     "tests/**/*.ts",
     "tests/env.d.ts",
     "seed/**/*.ts",
-    "worker-configuration.d.ts"
+    ".cloudflare/types/index.d.ts"
   ]
 }

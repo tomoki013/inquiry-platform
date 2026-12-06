@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --port 4330",
-    "build": "wrangler deploy --dry-run",
-    "check": "wrangler types --env-interface CloudflareBindings --strict-vars=false && tsc --noEmit",
+    "dev": "cf dev --port 4330",
+    "build": "cf deploy --dry-run",
+    "check": "cf workers types && tsc --noEmit",
     "test": "vitest run --config vitest.worker.config.ts",
     "test:watch": "vitest",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings --strict-vars=false"
+    "cf-typegen": "cf workers types"
   },
   "dependencies": {
     "@inquiry-platform/core": "workspace:*",
@@ -17,9 +17,10 @@
     "jose": "^6.2.13"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.4.6",
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "cf": "1.0.0-rc.7",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5",
-    "wrangler": "^4.151.3"
+    "wrangler": "^4.171.0"
   }
 }

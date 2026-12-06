@@ -16,8 +16,8 @@ worker-configuration.d.ts
 
 .DS_Store
 
-# Deployment configuration staged by scripts/deploy.mjs
-wrangler.deployment.jsonc
+# cf CLI build output, types and local state
+.cloudflare/
 
 # Local pnpm content-addressable store
 .pnpm-store/
