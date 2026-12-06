@@ -77,3 +77,16 @@ it("separates support operation, moderation review and irreversible decisions", 
   expect(permissionFor("POST", "/api/reports/r1/review")).toBe("moderation:review");
   expect(permissionFor("POST", "/api/reports/r1/resolution")).toBe("moderation:decide");
 });
+
+describe("external mail permissions", () => {
+  const path = "/api/external-mail/project-1";
+  it("applies separate scopes to inbound review and outgoing delivery", () => {
+    expect(permissionFor("GET", `${path}/imports`)).toBe("support:read");
+    expect(permissionFor("POST", `${path}/imports/existing/approve`)).toBe("support:manage");
+    expect(permissionFor("PUT", `${path}/imports/existing/eml`)).toBe("support:manage");
+    expect(permissionFor("POST", `${path}/outbound/existing/send`)).toBe("support:reply");
+    expect(can("viewer", "support:manage")).toBe(false);
+    expect(can("moderator", "support:reply")).toBe(false);
+    expect(permissionFor("PATCH", `${path}/outbound/existing`)).toBeNull();
+  });
+});

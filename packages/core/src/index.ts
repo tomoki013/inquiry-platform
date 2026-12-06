@@ -41,6 +41,7 @@ export * from "./branding";
 export * from "./core";
 export * from "./dashboard";
 export * from "./errors";
+export * from "./external-mail";
 export * from "./ids";
 export * from "./intake";
 export * from "./moderation";

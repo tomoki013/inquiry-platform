@@ -15,11 +15,14 @@ import {
   intakePropsSchema,
   ok,
   reportSubmissionSchema,
+  statusForErrorCode,
   toPublicStatus,
 } from "@inquiry-platform/core";
+import { readInboundBytes } from "@inquiry-platform/mail-parser/journal";
 import { AppRepository } from "./db/apps";
 import { ReportRepository } from "./db/reports";
 import { SupportRepository } from "./db/support";
+import { ExternalMailOutbound } from "./domain/external-mail-outbound";
 import { internalFailure, validationFailure } from "./domain/failures";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
@@ -296,6 +299,33 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
   override async fetch(request: Request): Promise<Response> {
     const grant = this.grant();
     if (!grant) return json({ error: "FORBIDDEN" }, 403);
+    const delivery = /^\/internal\/projects\/([a-z0-9-]{1,64})\/mail-delivery-events$/.exec(
+      new URL(request.url).pathname,
+    )?.[1];
+    if (delivery && request.method === "POST") {
+      if (!grant.projects.includes(delivery)) return json({ error: "FORBIDDEN" }, 403);
+      const app = await this.env.DB.prepare(
+        "SELECT id FROM apps WHERE slug=? AND archived_at IS NULL",
+      )
+        .bind(delivery)
+        .first<{ id: string }>();
+      if (!app) return json({ error: "NOT_FOUND" }, 404);
+      if (!request.body) return json({ error: "VALIDATION_ERROR" }, 400);
+      let input: unknown;
+      try {
+        const bytes = await readInboundBytes(request.body, 16 * 1024);
+        input = JSON.parse(new TextDecoder().decode(bytes));
+      } catch (error) {
+        return error instanceof RangeError
+          ? json({ error: "TOO_LARGE" }, 413)
+          : json({ error: "VALIDATION_ERROR" }, 400);
+      }
+      const outbound = new ExternalMailOutbound(this.env, this.services.registry);
+      const result = await outbound.recordEvent(app.id, input);
+      return result.ok
+        ? new Response(null, { status: 204 })
+        : json({ error: result.error.code }, statusForErrorCode[result.error.code]);
+    }
     const receipt = /^\/internal\/projects\/([a-z0-9-]{1,64})\/mail-receipts$/.exec(
       new URL(request.url).pathname,
     );

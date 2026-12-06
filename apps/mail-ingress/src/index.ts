@@ -1,6 +1,11 @@
 import type { AdminCoreStub } from "@inquiry-platform/core";
 import { INTERNAL_ORIGIN } from "@inquiry-platform/core";
-import { persistInboundMail, readInboundBytes } from "@inquiry-platform/mail-parser/journal";
+import { verifyForwardedSender } from "@inquiry-platform/mail-parser/forward-auth";
+import {
+  MAX_INBOUND_BYTES,
+  persistInboundMail,
+  readInboundBytes,
+} from "@inquiry-platform/mail-parser/journal";
 import { privateCipher } from "../../api/src/privacy/crypto";
 import { privateBucket } from "../../api/src/privacy/files";
 
@@ -34,6 +39,9 @@ export interface MailIngressEnv {
   SUPPORT_FORWARD_EMAIL?: string;
   /** JSON array of `{ address, projectSlug, forwardEmail }` route overrides. */
   APP_MAIL_ROUTES?: string;
+  /** Secret JSON array of import address, project slug, allowed sender and operator ID. */
+  MAIL_IMPORT_ROUTES?: string;
+  MAIL_IMPORT_TRUST_CLOUDFLARE_MX?: string;
 }
 
 interface MailRoute {
@@ -55,6 +63,11 @@ interface InboundMessage {
 
 export default {
   async email(message: InboundMessage, env: MailIngressEnv, ctx: ExecutionContext): Promise<void> {
+    const addressedTo = message.to.trim().toLowerCase();
+    if (IMPORT_ADDRESS.test(addressedTo)) {
+      await importForward(message, env, addressedTo);
+      return;
+    }
     const route = routeFor(message.to, env);
     // Deliver first, parse second.
     //
@@ -82,6 +95,82 @@ export default {
     }
   },
 };
+
+const IMPORT_ADDRESS = /^import-[a-f0-9]{32,64}@[a-z0-9.-]+$/;
+
+interface ImportRoute {
+  address: string;
+  projectSlug: string;
+  operatorEmail: string;
+  operatorId: string;
+}
+
+function importRouteFor(address: string, raw?: string): ImportRoute | undefined {
+  if (!raw) return;
+  let entries: unknown;
+  try {
+    entries = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(entries)) return;
+  const exact: ImportRoute[] = entries.filter(
+    (entry): entry is ImportRoute =>
+      !!entry && typeof entry === "object" && entry.address === address,
+  );
+  const route = exact[0];
+  if (
+    exact.length !== 1 ||
+    !route ||
+    !/^[a-z0-9-]{1,64}$/.test(route.projectSlug) ||
+    typeof route.projectSlug !== "string" ||
+    typeof route.operatorEmail !== "string" ||
+    route.operatorEmail.length > 254 ||
+    !/^[^\s@<>]+@[^\s@<>]+$/.test(route.operatorEmail) ||
+    typeof route.operatorId !== "string" ||
+    route.operatorId.length < 1 ||
+    route.operatorId.length > 255 ||
+    !/^[!-~]+$/.test(route.operatorId)
+  )
+    return;
+  return route;
+}
+
+async function importForward(message: InboundMessage, env: MailIngressEnv, address: string) {
+  const route = importRouteFor(address, env.MAIL_IMPORT_ROUTES);
+  if (!route || message.rawSize > MAX_INBOUND_BYTES) {
+    log("mail.import_rejected", { reason: route ? "SIZE" : "ROUTE" });
+    return;
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readInboundBytes(message.raw);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    log("mail.import_rejected", { reason: "SIZE" });
+    return;
+  }
+  const auth = verifyForwardedSender(bytes, route.operatorEmail);
+  if (auth.decision === "not_allowed") {
+    log("mail.import_rejected", { reason: "OPERATOR" });
+    return;
+  }
+  const decision = env.MAIL_IMPORT_TRUST_CLOUDFLARE_MX === "true" ? auth.decision : "quarantine";
+  const result = await env.ADMIN_CORE.fetch(
+    `${INTERNAL_ORIGIN}/internal/mail-ingress/import/${route.projectSlug}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "message/rfc822",
+        "X-Mail-Operator": route.operatorId,
+        "X-Mail-Authentication": decision,
+      },
+      body: bytes,
+    },
+  );
+  if (result.status >= 500) throw new Error("MAIL_IMPORT_STORAGE_UNAVAILABLE");
+  log(result.ok ? "mail.import_stored" : "mail.import_rejected", { status: result.status });
+}
 
 async function store(
   message: InboundMessage,

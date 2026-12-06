@@ -503,11 +503,11 @@ export class ReplyService {
   private async replyAllCc(threadId: string, requester: string, from: string): Promise<string[]> {
     const latest = await this.db
       .prepare(
-        "SELECT sender, recipient FROM support_messages WHERE thread_id=? AND direction='inbound' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        "SELECT m.sender, m.recipient, EXISTS(SELECT 1 FROM external_mail_imports i WHERE i.message_id=m.id AND i.thread_id=m.thread_id) AS imported FROM support_messages m WHERE m.thread_id=? AND m.direction='inbound' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1",
       )
       .bind(threadId)
-      .first<{ sender: string | null; recipient: string | null }>();
-    if (!latest) return [];
+      .first<{ sender: string | null; recipient: string | null; imported: number }>();
+    if (!latest || latest.imported) return [];
     const own = new Set(
       [from, this.addresses.supportEmail, ...(this.addresses.ownAddresses ?? [])].map((a) =>
         a.trim().toLowerCase(),

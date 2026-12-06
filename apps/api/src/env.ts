@@ -8,6 +8,11 @@ import type { NotificationHub } from "./domain/notification-hub";
  * route handler cannot reach it either.
  */
 export interface AdminCoreEnv {
+  EXTERNAL_MAIL_OPERATORS?: unknown;
+  EXTERNAL_MAIL_IDENTITIES?: unknown;
+  EXTERNAL_MAIL_REVIEW_URLS?: Record<string, string>;
+  EXTERNAL_MAIL_RETENTION_DAYS?: unknown;
+
   DB: D1Database;
   PII_ENCRYPTION_KEYS?: string;
   PII_HASH_KEY?: string;

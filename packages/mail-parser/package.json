@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./journal": "./src/journal.ts"
+    "./journal": "./src/journal.ts",
+    "./import": "./src/import.ts",
+    "./forward-auth": "./src/forward-auth.ts"
   },
   "dependencies": {
     "postal-mime": "^4.0.11"

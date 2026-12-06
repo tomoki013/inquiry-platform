@@ -37,7 +37,9 @@ function keySet(teamDomain: string) {
 }
 
 export async function verifyAccessJwt(request: Request, env: AdminWebEnv): Promise<AccessResult> {
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
+  const console = externalMailConsole(request, env);
+  const audience = console?.audience ?? env.ACCESS_AUD;
+  if (!env.ACCESS_TEAM_DOMAIN || !audience) {
     // Unconfigured is a refusal, never a bypass. The one exception is local
     // development, and it is decided in `identity.ts` where it is visible.
     return { ok: false, reason: "not_configured" };
@@ -54,7 +56,7 @@ export async function verifyAccessJwt(request: Request, env: AdminWebEnv): Promi
       // Signature, issuer, audience and expiry — all four, because three of
       // them still admit a valid token minted for a different application.
       issuer: `https://${env.ACCESS_TEAM_DOMAIN}`,
-      audience: env.ACCESS_AUD,
+      audience,
       algorithms: ["RS256"],
     });
     const claims = toClaims(payload);
@@ -85,4 +87,15 @@ function cookie(request: Request, name: string): string | undefined {
     if (key === name) return rest.join("=");
   }
   return undefined;
+}
+
+export function externalMailConsole(request: Request, env: AdminWebEnv) {
+  const url = new URL(request.url);
+  const project = /^\/api\/external-mail\/([a-z0-9-]{1,64})\//.exec(url.pathname)?.[1];
+  const consoles = env.EXTERNAL_MAIL_CONSOLES;
+  if (!project || !consoles || !Object.hasOwn(consoles, url.origin)) return undefined;
+  const console = consoles[url.origin];
+  return console?.projectId === project && typeof console.audience === "string" && console.audience
+    ? console
+    : undefined;
 }
