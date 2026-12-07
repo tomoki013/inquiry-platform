@@ -162,9 +162,13 @@ describe("Intake: contacts", () => {
     }
   });
 
-  it.each([true, "waiting_for_channel"] as const)(
-    "completes one project bot job with result %s and sends only the ticket number and job id",
-    async (outcome) => {
+  it.each([
+    [true, { state: "completed", last_error: null }],
+    ["waiting_for_channel", { state: "queued", last_error: "DISCORD_CHANNEL_UNAVAILABLE" }],
+    [false, { state: "queued", last_error: "DISCORD_NOTIFICATION_FAILED" }],
+  ] as const)(
+    "records one project bot job with result %s and sends only the ticket number and job id",
+    async (outcome, expected) => {
       const projectId = await testEnv.DB.prepare(
         "SELECT id FROM apps WHERE slug='prism'",
       ).first<string>("id");
@@ -191,7 +195,7 @@ describe("Intake: contacts", () => {
       const job = await testEnv.DB.prepare("SELECT state, last_error FROM delivery_jobs WHERE id=?")
         .bind(postInquiry.mock.calls[0]?.[1])
         .first();
-      expect(job).toEqual({ state: "completed", last_error: null });
+      expect(job).toEqual(expected);
     },
   );
 

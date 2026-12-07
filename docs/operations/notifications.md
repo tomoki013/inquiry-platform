@@ -64,7 +64,7 @@ Project が自分の管理画面を持つ場合は、seed の `mailSettings[].ti
 
 Discord は Project の `PROJECT_MAIL_PROVIDERS` に `discordWebhookBinding: "DISCORD_WEBHOOK_EXAMPLE"` を設定し、Core Worker の同名 Secret に非公開チャンネルの Webhook URL を登録すると有効になる。新しい問い合わせだけを対象にし、Ticket 番号・種別・Project 名・管理画面リンクを送る。Secret 登録後の新着から配送し、送信失敗は配送処理画面から追跡できる。先に migration `0024_discord_delivery_jobs.sql` を適用する。
 
-既存の Discord Bot を使う Project は、代わりに `discordBotBinding: "DISCORD_BOT_EXAMPLE"` と同名の private Service Binding を設定できる。受信側の `postInquiry(ticketNumber, jobId)` は、投稿成功時に `true`、投稿先チャンネルが準備中の場合に `"waiting_for_channel"`、配送失敗時に `false` を返す。チャンネル準備中の配送ジョブは完了扱いにして、開設後は新着分から送る。Bot 側で Ticket 番号から管理画面リンクを組み立て、ジョブ ID を再試行時の重複防止に使う。同じ Project に両方を設定したときは Bot を使う。
+既存の Discord Bot を使う Project は、代わりに `discordBotBinding: "DISCORD_BOT_EXAMPLE"` と同名の private Service Binding を設定できる。受信側の `postInquiry(ticketNumber, jobId)` は、投稿成功時に `true`、投稿先チャンネルが準備中の場合に `"waiting_for_channel"`、配送失敗時に `false` を返す。チャンネル準備中の配送ジョブは `DISCORD_CHANNEL_UNAVAILABLE` として再試行し、チャンネルが使えるようになった時点で送る。再試行を使い切ったジョブは配送処理画面に残り、チャンネルを用意した後に再実行できる。Bot 側で Ticket 番号から管理画面リンクを組み立て、ジョブ ID を再試行時の重複防止に使う。同じ Project に両方を設定したときは Bot を使う。
 
 集計用の `InquiryOperations` は `props: { project: "example" }` で指定された Project の未受付件数を返す。対象はフォームとメールの `NEW`・`TRIAGE`。件数の取得はチケットの更新を伴わない。
 
