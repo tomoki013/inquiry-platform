@@ -172,6 +172,7 @@ export class ReplyService {
       defaultSignature: delivery?.defaultSignature ?? this.addresses.defaultSignature,
       defaultSupportUrl: delivery?.supportUrl ?? this.addresses.defaultSupportUrl,
       replyClosing: (delivery?.replyClosing ?? this.addresses.replyClosing ?? "").trim(),
+      receiptClosing: delivery?.receiptClosing !== false,
       mail: delivery?.mail ?? this.mail,
       /** Copy every operator reply to `supportEmail` (`replyCcSupport`). */
       ccSupport:
@@ -1021,7 +1022,10 @@ export class ReplyService {
           ? `\n\nお問い合わせ内容\n\n${options.quotedBody}`
           : "";
       const content = `${body}${reportFooter}${quote}`.trimEnd();
-      const closing = includeSignature ? addresses.replyClosing : "";
+      const closing =
+        includeSignature && (!options.automatic || addresses.receiptClosing)
+          ? addresses.replyClosing
+          : "";
       const text = `${content}${closing && !content.endsWith(closing) ? `\n\n${closing}` : ""}\n\n${signature}`;
       const existingAttempt = await this.db
         .prepare(

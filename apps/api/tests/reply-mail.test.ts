@@ -112,6 +112,23 @@ describe("the closing line", () => {
     expect(own.sent).toHaveLength(1);
     expect(own.sent[0]?.text).not.toContain(closing);
   });
+
+  it("leaves it off receipts only when the project says receiptClosing: false", async () => {
+    const own = new FakeMailProvider();
+    const h = await harness({
+      replyClosing: closing,
+      receipts: true,
+      delivery: (appId) => (appId ? { mail: own, receiptClosing: false } : { mail: h.mail }),
+    });
+    await seedApp(h, "orbit");
+    const threadId = await formThread(h);
+    await h.settled();
+    expect(own.sent).toHaveLength(1);
+    expect(own.sent[0]?.text).not.toContain(closing);
+    expectOk((await reply(h, threadId, "対応予定です。")) as never);
+    const [content] = (own.sent[1]?.text ?? "").split(`\n\n${own.sent[1]?.signatureText}`);
+    expect(content?.endsWith(closing)).toBe(true);
+  });
 });
 
 describe("turning the inquiry receipt off for a project", () => {
