@@ -50,6 +50,9 @@ const configSchema = z.object({
   /** This project's closing line instead of the deployment's
    * (`Branding.replyClosing`); an empty string means none. */
   replyClosing: z.string().trim().max(200).optional(),
+  /** False: automatic receipts end without the closing line; operator replies
+   * keep it. */
+  receiptClosing: z.boolean().default(true),
   /** Addresses an operator's reply may be sent from instead of `supportEmail`
    * (`OperatorReply.from`), and domains any of whose addresses may be. All of
    * them count as this deployment's own: mail from them opens no inquiry. */
@@ -88,6 +91,7 @@ export interface ProjectMailDelivery {
   replyCcSupport?: boolean | "inquiry";
   replyTicketNumberAt?: "start" | "end";
   replyClosing?: string;
+  receiptClosing?: boolean;
   senderAddresses?: string[];
   senderDomains?: string[];
 }
@@ -162,6 +166,7 @@ export function projectMailResolver(
       replyCcSupport: parsed.success && parsed.data.replyCcSupport,
       replyTicketNumberAt: parsed.success ? parsed.data.replyTicketNumberAt : undefined,
       replyClosing: parsed.success ? parsed.data.replyClosing : undefined,
+      receiptClosing: parsed.success ? parsed.data.receiptClosing : true,
       senderAddresses: parsed.success ? parsed.data.senderAddresses : [],
       senderDomains: parsed.success ? parsed.data.senderDomains : [],
     };
