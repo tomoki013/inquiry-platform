@@ -6,6 +6,7 @@ type ForwardAuth = {
   decision: "authenticated" | "quarantine" | "not_allowed";
   reason?:
     | "no_authentication_results"
+    | "malformed_authentication_results"
     | "untrusted_authserv"
     | "invalid_dmarc"
     | "wrong_from_domain";
@@ -33,25 +34,39 @@ function outerHeaders(raw: Uint8Array): Array<{ name: string; value: string }> {
   return headers;
 }
 
-/** Remove RFC comment text before reading the verifier's structured result. */
-function removeComments(value: string): string | undefined {
+/** Semicolons inside RFC 8601 comments and quoted values are not result separators. */
+function authSections(value: string): string[] | undefined {
+  const sections: string[] = [];
   let depth = 0;
+  let quoted = false;
   let text = "";
   for (let i = 0; i < value.length; i++) {
     const character = value[i];
-    if (character === "\\" && depth) {
+    if (character === "\\" && (depth || quoted)) {
+      if (i + 1 === value.length) return;
+      if (quoted) text += value.slice(i, i + 2);
       i++;
+    } else if (character === '"' && depth === 0) {
+      quoted = !quoted;
+      text += character;
+    } else if (quoted) {
+      text += character;
     } else if (character === "(") {
       if (depth++ === 0) text += " ";
       if (depth > 16) return;
     } else if (character === ")") {
       if (!depth--) return;
     } else if (depth === 0) {
-      if (character === '"' || character === "\\") return;
-      text += character;
+      if (character === "\\") return;
+      if (character === ";") {
+        sections.push(text);
+        text = "";
+      } else {
+        text += character;
+      }
     }
   }
-  return depth === 0 ? text : undefined;
+  return depth === 0 && !quoted ? [...sections, text] : undefined;
 }
 
 /** Only call on SMTP mail received with Cloudflare acting as the domain's MX. */
@@ -78,8 +93,16 @@ export function verifyForwardedSender(raw: Uint8Array, allowedAddress: string): 
       reason: "no_authentication_results",
     };
   }
-  const results = removeComments(first.value);
-  const [service, ...methods] = results?.split(";") ?? [];
+  const results = authSections(first.value);
+  if (!results) {
+    return {
+      decision: "quarantine",
+      from,
+      dmarc: "unavailable",
+      reason: "malformed_authentication_results",
+    };
+  }
+  const [service, ...methods] = results;
   if (!/^mx\.cloudflare\.net(?:[ \t]+1)?$/i.test(service?.trim() ?? "")) {
     return { decision: "quarantine", from, dmarc: "unavailable", reason: "untrusted_authserv" };
   }
@@ -90,11 +113,15 @@ export function verifyForwardedSender(raw: Uint8Array, allowedAddress: string): 
     return { decision: "quarantine", from, dmarc: "unavailable", reason: "invalid_dmarc" };
   }
   const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
-  const properties = [...(dmarc[2] ?? "").matchAll(/(?:^|\s)header\.from\s*=\s*([^\s]+)/gi)];
-  if (
-    properties.length > 1 ||
-    (properties.length === 1 && properties[0]?.[1]?.toLowerCase() !== domain)
-  ) {
+  const details = (dmarc[2] ?? "").trim();
+  const properties = [...details.matchAll(/(?:^|\s+)([\w.-]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^\s"]+)/g)];
+  if (properties.map((property) => property[0]).join("") !== details) {
+    return { decision: "quarantine", from, dmarc: "unavailable", reason: "invalid_dmarc" };
+  }
+  const fromDomains = properties
+    .filter((property) => property[1]?.toLowerCase() === "header.from")
+    .map((property) => property[2]?.replace(/^"|"$/g, "").toLowerCase());
+  if (fromDomains.length > 1 || (fromDomains.length === 1 && fromDomains[0] !== domain)) {
     return { decision: "quarantine", from, dmarc: "unavailable", reason: "wrong_from_domain" };
   }
   const status = dmarc[1]?.toLowerCase() as "pass" | "fail" | "none";
