@@ -156,6 +156,12 @@ async function importForward(message: InboundMessage, env: MailIngressEnv, addre
     return;
   }
   const decision = env.MAIL_IMPORT_TRUST_CLOUDFLARE_MX === "true" ? auth.decision : "quarantine";
+  if (decision === "quarantine") {
+    log("mail.import_quarantined", {
+      reason: auth.reason ?? auth.dmarc ?? "unavailable",
+      trustedMx: env.MAIL_IMPORT_TRUST_CLOUDFLARE_MX === "true",
+    });
+  }
   const result = await env.ADMIN_CORE.fetch(
     `${INTERNAL_ORIGIN}/internal/mail-ingress/import/${route.projectSlug}`,
     {

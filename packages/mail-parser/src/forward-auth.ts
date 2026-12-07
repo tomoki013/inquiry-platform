@@ -4,6 +4,11 @@ const HEADER_LIMIT = 64 * 1024;
 
 type ForwardAuth = {
   decision: "authenticated" | "quarantine" | "not_allowed";
+  reason?:
+    | "no_authentication_results"
+    | "untrusted_authserv"
+    | "invalid_dmarc"
+    | "wrong_from_domain";
   from?: string;
   dmarc?: "pass" | "fail" | "none" | "unavailable";
   spfPass?: boolean;
@@ -65,16 +70,24 @@ export function verifyForwardedSender(raw: Uint8Array, allowedAddress: string): 
   }
 
   const first = headers.find((field) => field.name === "authentication-results");
-  const results = first && removeComments(first.value);
+  if (!first) {
+    return {
+      decision: "quarantine",
+      from,
+      dmarc: "unavailable",
+      reason: "no_authentication_results",
+    };
+  }
+  const results = removeComments(first.value);
   const [service, ...methods] = results?.split(";") ?? [];
   if (!/^mx\.cloudflare\.net(?:[ \t]+1)?$/i.test(service?.trim() ?? "")) {
-    return { decision: "quarantine", from, dmarc: "unavailable" };
+    return { decision: "quarantine", from, dmarc: "unavailable", reason: "untrusted_authserv" };
   }
 
   const dmResults = methods.filter((method) => /^\s*dmarc\b/i.test(method));
   const dmarc = /^\s*dmarc(?:\/1)?\s*=\s*(pass|fail|none)(?=\s|$)(.*)$/i.exec(dmResults[0] ?? "");
   if (dmResults.length !== 1 || !dmarc) {
-    return { decision: "quarantine", from, dmarc: "unavailable" };
+    return { decision: "quarantine", from, dmarc: "unavailable", reason: "invalid_dmarc" };
   }
   const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
   const properties = [...(dmarc[2] ?? "").matchAll(/(?:^|\s)header\.from\s*=\s*([^\s]+)/gi)];
@@ -82,7 +95,7 @@ export function verifyForwardedSender(raw: Uint8Array, allowedAddress: string): 
     properties.length > 1 ||
     (properties.length === 1 && properties[0]?.[1]?.toLowerCase() !== domain)
   ) {
-    return { decision: "quarantine", from, dmarc: "unavailable" };
+    return { decision: "quarantine", from, dmarc: "unavailable", reason: "wrong_from_domain" };
   }
   const status = dmarc[1]?.toLowerCase() as "pass" | "fail" | "none";
   return {
