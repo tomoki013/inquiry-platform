@@ -41,7 +41,7 @@ export function registerApiRoutes(app: AdminApi): void {
       c,
       await c
         .get("core")
-        .externalMailConversations(c.req.param("project"), mailActor(c), c.req.query()),
+        .externalMailConversations(c.req.param("project"), mailActor(c), { ...c.req.query() }),
     ),
   );
   app.put("/api/external-mail/:project/conversations/:id/read", async (c) =>

@@ -102,6 +102,34 @@ function get(path: string, headers: Record<string, string> = {}): Request {
 }
 
 describe("Cloudflare Access", () => {
+  it("sends a plain query object across the external mail service binding", async () => {
+    serveJwks();
+    const domain = newDomain();
+    const externalMailConversations = vi.fn(async (_project, _actor, filters) => {
+      if (Object.getPrototypeOf(filters) !== Object.prototype) {
+        throw new DOMException("Unsupported RPC object", "DataCloneError");
+      }
+      return { ok: true as const, value: { items: [], total: 0 } };
+    });
+    const response = await createApp().fetch(
+      get("/api/external-mail/example-project/conversations?limit=30&origin=forwarded", {
+        "Cf-Access-Jwt-Assertion": await token({ domain }),
+      }),
+      env({
+        ACCESS_TEAM_DOMAIN: domain,
+        ACCESS_AUD: AUD,
+        ADMIN_CORE: { ...coreStub, externalMailConversations },
+      }),
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    expect(externalMailConversations).toHaveBeenCalledWith(
+      "example-project",
+      expect.objectContaining({ id: "access-subject-id" }),
+      { limit: "30", origin: "forwarded" },
+    );
+  });
+
   it("refuses a request with no token", async () => {
     const response = await createApp().fetch(
       get("/api/dashboard"),
