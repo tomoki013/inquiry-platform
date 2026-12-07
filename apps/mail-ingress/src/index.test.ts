@@ -262,6 +262,30 @@ describe("external mail import route", () => {
     expect(url).toMatch(/internal\/mail-ingress\/import\/orbit$/);
     expect(new Headers(options?.headers).get("X-Mail-Authentication")).toBe("authenticated");
   });
+  it.each([
+    ['dkim=pass header.b="signature"; dmarc=pass header.from="example.com"', "authenticated"],
+    ['dkim=pass reason="quoted; dmarc=pass header.from=example.com"; dmarc=fail', "quarantine"],
+    [
+      'dmarc=pass reason="example; header.from=wrong.example" header.from=example.com',
+      "authenticated",
+    ],
+    ['dmarc=pass header.from="wrong.example"', "quarantine"],
+    ['dkim=pass header.b="unfinished; dmarc=pass header.from=example.com', "quarantine"],
+  ])("reads quoted authentication results safely (%s)", async (results, expected) => {
+    const { env, fetchStub } = makeEnv({
+      MAIL_IMPORT_ROUTES: routes,
+      MAIL_IMPORT_TRUST_CLOUDFLARE_MX: "true",
+    });
+    const mail = new FakeMessage(
+      "someone@example.com",
+      address,
+      `Authentication-Results: mx.cloudflare.net; ${results}\r\n${RAW}`,
+    );
+    await worker.email(mail as never, env, ctx);
+    expect(new Headers(fetchStub.mock.calls[0]?.[1]?.headers).get("X-Mail-Authentication")).toBe(
+      expected,
+    );
+  });
   it("fails closed when a reserved address has no rule", async () => {
     const { env, fetchStub } = makeEnv();
     const mail = new FakeMessage("someone@example.com", address, auth + RAW);
