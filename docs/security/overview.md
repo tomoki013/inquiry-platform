@@ -18,7 +18,7 @@
 | エラー応答 | コードと固定文言と requestId のみ。ログにも本文を書かない | `apps/admin/src/worker/http.ts`, `apps/api/src/domain/failures.ts` |
 | 通知 | Ticket 番号・種別・アプリ名・リンクのみ。本文・メールアドレスは載せない | `apps/api/src/domain/notification-service.ts` |
 | ID の仮名化 | 通報者・投稿者 ID は `HASH_PEPPER` で HMAC。生 ID は保存しない | `apps/api/src/domain/identity.ts` |
-| Secret 管理 | Worker Secret のみ（`MAIL_API_KEY`, `NOTIFICATION_EMAIL`, `VAPID_PRIVATE_KEY`, `HASH_PEPPER`, `SUPPORT_FORWARD_EMAIL`）。Repository に置かない。`.dev.vars` は ignore | Cloudflare |
+| Secret 管理 | Worker Secret のみ（`MAIL_API_KEY`, `NOTIFICATION_EMAIL`, `HASH_PEPPER`, `SUPPORT_FORWARD_EMAIL`）。Repository に置かない。`.dev.vars` は ignore | Cloudflare |
 
 ## 既知の未対応
 

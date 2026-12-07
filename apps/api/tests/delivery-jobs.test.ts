@@ -133,7 +133,7 @@ it("persists notification intents in the transaction creating the ticket", async
         .prepare("SELECT count(*) AS n FROM delivery_jobs WHERE kind LIKE 'notification_%'")
         .first()
     )?.n,
-  ).toBe(2);
+  ).toBe(1);
 });
 
 it("recovers a raw-mail orphan and deduplicates replay without forwarding again", async () => {

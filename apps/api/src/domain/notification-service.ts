@@ -3,30 +3,15 @@ import type {
   NotificationOutcome,
   NotificationOverview,
   NotificationSettings,
-  PushDeviceSummary,
-  PushPayload,
   Result,
   TicketNotificationCategory,
   TicketNotificationEvent,
 } from "@inquiry-platform/core";
-import {
-  fail,
-  newId,
-  notificationSettingsSchema,
-  nowIso,
-  ok,
-  registerPushSubscriptionInputSchema,
-  revokePushSubscriptionInputSchema,
-} from "@inquiry-platform/core";
+import { fail, notificationSettingsSchema, nowIso, ok } from "@inquiry-platform/core";
 import type { BaseMail, MailProvider } from "@inquiry-platform/notification/mail";
-import type {
-  PushDeliveryResult,
-  PushSubscriptionTarget,
-  VapidSigner,
-} from "@inquiry-platform/notification/push";
 import type { AuditRepository } from "../db/audit";
-import type { DeliverableSubscription, NotificationRepository } from "../db/notifications";
-import { internalFailure, notFound, validationFailure } from "./failures";
+import type { NotificationRepository } from "../db/notifications";
+import { internalFailure, validationFailure } from "./failures";
 
 /**
  * What a ticket-creating service hands the notifier: an id and a kind.
@@ -40,9 +25,10 @@ export interface TicketCreatedRef {
   appId?: string;
   deliveryJobId?: string;
   category: TicketNotificationCategory;
-  /** Both on by default. Inbound mail turns email off: the operator already
-   * has the mail itself. */
-  channels?: { email?: boolean; push?: boolean; discord?: boolean };
+  /** On by default. Inbound mail turns it off: the operator already has the
+   * mail itself. Every other operator channel (Telegram, Discord) belongs to
+   * the notification hub, reached through `hub`. */
+  channels?: { email?: boolean };
   hub?: { fallbackTicketUrlTemplate: string };
 }
 
@@ -51,7 +37,7 @@ export interface TicketCreatedRef {
  *
  * A service calls this after its batch committed and moves on. Whatever the
  * notifier does happens outside the caller's result, so a mail provider being
- * down or a push service being slow can neither fail nor delay the ticket. In
+ * down can neither fail nor delay the ticket. In
  * production this is `ctx.waitUntil`; in tests it collects the promises so
  * they can be awaited.
  */
@@ -79,13 +65,6 @@ export interface NotificationMailConfig {
   /** False when the project has turned announcement mail off. */
   emailEnabled?: boolean;
 }
-
-export interface PushTransport {
-  vapid?: VapidSigner;
-  send(target: PushSubscriptionTarget, payload: string): Promise<PushDeliveryResult>;
-}
-
-const PURGE_AFTER_DAYS = 30;
 
 /** The configured operator-client link. No ticket content is added. */
 export function ticketUrl(template: string, ticketNumber: string): string {
@@ -124,34 +103,14 @@ export function renderTicketNotificationMail(
   };
 }
 
-export function renderPushPayload(
-  event: TicketNotificationEvent,
-  ticketUrlTemplate: string,
-): PushPayload {
-  const noun = categoryNoun[event.category];
-  return {
-    type: "support.ticket.created",
-    ticketNumber: event.ticketNumber,
-    category: event.category,
-    app: event.app,
-    title: `${noun} #${event.ticketNumber}`,
-    url: ticketUrl(ticketUrlTemplate, event.ticketNumber),
-  };
-}
-
 export class NotificationService {
   constructor(
     private readonly db: D1Database,
     private readonly repo: NotificationRepository,
     private readonly audit: AuditRepository,
     private readonly mail: MailProvider,
-    private readonly push: PushTransport,
     private readonly config: NotificationConfig,
   ) {}
-
-  get pushConfigured(): boolean {
-    return Boolean(this.push.vapid);
-  }
 
   // ---- Fan-out ----------------------------------------------------------
 
@@ -163,46 +122,24 @@ export class NotificationService {
    * tried regardless of the others; the outcome is counts for the log.
    */
   async ticketCreated(ref: TicketCreatedRef): Promise<NotificationOutcome> {
-    const outcome: NotificationOutcome = {
-      email: "disabled",
-      push: { attempted: 0, delivered: 0, revoked: 0, failed: 0 },
-    };
+    const outcome: NotificationOutcome = { email: "disabled" };
     let event: TicketNotificationEvent | null = null;
     try {
       event = await this.eventFor(ref);
     } catch (error) {
       internalFailure("notification.lookup", error);
       outcome.email = "failed";
-      outcome.push.failed = 1;
     }
     if (!event) return outcome;
-
-    const channels = { email: true, push: true, ...ref.channels };
-    const [email, push] = await Promise.all([
-      channels.email ? this.sendEmail(event) : Promise.resolve("disabled" as const),
-      channels.push ? this.sendPush(event, ref.deliveryJobId) : Promise.resolve(outcome.push),
-    ]);
-    outcome.email = email;
-    outcome.push = push;
+    if (ref.channels?.email !== false) outcome.email = await this.sendEmail(event);
     console.log(
       JSON.stringify({
         event: "notification.ticket_created",
         category: event.category,
         email: outcome.email,
-        ...outcome.push,
       }),
     );
     return outcome;
-  }
-
-  async discordTicketCreated(
-    ref: TicketCreatedRef,
-    send: (notice: PushPayload) => Promise<boolean>,
-  ): Promise<boolean> {
-    const event = await this.eventFor(ref);
-    if (!event) return true;
-    const { ticketUrlTemplate = this.config.ticketUrlTemplate } = await this.resolved(event);
-    return send(renderPushPayload(event, ticketUrlTemplate));
   }
 
   private async eventFor(ref: TicketCreatedRef): Promise<TicketNotificationEvent | null> {
@@ -298,97 +235,7 @@ export class NotificationService {
     return result.ok;
   }
 
-  private async sendPush(
-    event: TicketNotificationEvent,
-    jobId?: string,
-  ): Promise<NotificationOutcome["push"]> {
-    const counts = { attempted: 0, delivered: 0, revoked: 0, failed: 0 };
-    if (!this.push.vapid) return counts;
-    let targets: DeliverableSubscription[];
-    try {
-      targets = (await this.repo.deliverable()).filter((row) =>
-        event.category === "inquiry" ? row.inquiry_push === 1 : row.report_push === 1,
-      );
-    } catch (error) {
-      internalFailure("notification.push_lookup", error);
-      counts.failed = 1;
-      return counts;
-    }
-    let template = this.config.ticketUrlTemplate;
-    try {
-      template = (await this.resolved(event)).ticketUrlTemplate ?? template;
-    } catch (error) {
-      internalFailure("notification.push_link", error);
-      counts.failed = 1;
-      return counts;
-    }
-    const payload = JSON.stringify(renderPushPayload(event, template));
-    const at = nowIso();
-    await Promise.all(
-      targets.map(async (row) => {
-        if (
-          jobId &&
-          (await this.db
-            .prepare("SELECT 1 FROM delivery_progress WHERE job_id=? AND target_id=?")
-            .bind(jobId, row.id)
-            .first())
-        )
-          return;
-        counts.attempted += 1;
-        let result: PushDeliveryResult;
-        try {
-          result = await this.push.send(
-            { endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth },
-            payload,
-          );
-        } catch {
-          result = { ok: false, gone: false, reason: "transport" };
-        }
-        try {
-          if (jobId && (result.ok || result.gone))
-            await this.db
-              .prepare("INSERT OR IGNORE INTO delivery_progress VALUES(?,?)")
-              .bind(jobId, row.id)
-              .run();
-          if (result.ok) {
-            counts.delivered += 1;
-            await this.repo.markUsed(row.id, at);
-          } else if (result.gone) {
-            counts.revoked += 1;
-            await this.db.batch([
-              this.repo.revokeStatement(row.id, at),
-              this.audit.statement({
-                actor: { type: "system", id: "push-delivery" },
-                action: "push.revoked",
-                targetType: "system",
-                targetId: row.admin_user_id,
-                metadata: { subscriptionId: row.id, status: result.status ?? 0 },
-              }),
-            ]);
-          } else {
-            counts.failed += 1;
-          }
-        } catch (error) {
-          counts.failed += 1;
-          internalFailure("notification.push_record", error);
-        }
-      }),
-    );
-    return counts;
-  }
-
-  /** Cron: drop subscriptions revoked long enough ago that nobody will
-   * re-register them. */
-  async purgeRevoked(): Promise<void> {
-    const before = new Date(Date.now() - PURGE_AFTER_DAYS * 86_400_000).toISOString();
-    try {
-      await this.repo.purgeRevoked(before);
-    } catch (error) {
-      internalFailure("notification.purge", error);
-    }
-  }
-
-  // ---- Settings and devices ---------------------------------------------
+  // ---- Settings -----------------------------------------------------
 
   private ownerOf(actor: ActorRef): string | null {
     return actor.type === "admin" && actor.id ? actor.id : null;
@@ -399,10 +246,8 @@ export class NotificationService {
     if (!owner) return fail("FORBIDDEN", "運営アカウントでサインインしてください。");
     try {
       return ok({
-        pushPublicKey: this.push.vapid?.publicKey,
         emailConfigured: Boolean(this.config.notifyEmail) && this.mail.configured,
         settings: await this.repo.settings(owner),
-        devices: await this.repo.devices(owner),
       });
     } catch (error) {
       return internalFailure("notification.overview", error);
@@ -428,79 +273,6 @@ export class NotificationService {
       return ok(await this.repo.settings(owner));
     } catch (error) {
       return internalFailure("notification.saveSettings", error);
-    }
-  }
-
-  async register(raw: unknown, actor: ActorRef): Promise<Result<PushDeviceSummary>> {
-    const owner = this.ownerOf(actor);
-    if (!owner) return fail("FORBIDDEN", "運営アカウントでサインインしてください。");
-    if (!this.push.vapid) return fail("CONFLICT", "この環境ではPush通知を利用できません。");
-    const parsed = registerPushSubscriptionInputSchema.safeParse(raw);
-    if (!parsed.success) return validationFailure(parsed.error);
-    const input = parsed.data;
-    try {
-      // The endpoint identifies a device. Somebody else's device cannot be
-      // claimed by presenting its endpoint — that is refused, not reassigned.
-      const existing = await this.repo.findByEndpoint(input.endpoint);
-      if (existing && existing.admin_user_id !== owner) {
-        return fail("CONFLICT", "この端末は別のアカウントで登録されています。");
-      }
-      const id = existing?.id ?? newId();
-      const at = nowIso();
-      await this.db.batch([
-        this.repo.upsertStatement({
-          id,
-          adminUserId: owner,
-          endpoint: input.endpoint,
-          p256dh: input.keys.p256dh,
-          auth: input.keys.auth,
-          userAgent: input.userAgent,
-          deviceName: input.deviceName,
-          at,
-        }),
-        this.audit.statement({
-          actor,
-          action: existing ? "push.resubscribed" : "push.subscribed",
-          targetType: "system",
-          targetId: owner,
-          // The id, never the endpoint: `assertSafeAuditMetadata` refuses it.
-          metadata: { subscriptionId: id },
-        }),
-      ]);
-      const device = (await this.repo.devices(owner)).find((row) => row.id === id);
-      return device ? ok(device) : notFound("端末");
-    } catch (error) {
-      return internalFailure("notification.register", error);
-    }
-  }
-
-  async revoke(raw: unknown, actor: ActorRef): Promise<Result<null>> {
-    const owner = this.ownerOf(actor);
-    if (!owner) return fail("FORBIDDEN", "運営アカウントでサインインしてください。");
-    const parsed = revokePushSubscriptionInputSchema.safeParse(raw);
-    if (!parsed.success) return validationFailure(parsed.error);
-    try {
-      const row =
-        "id" in parsed.data
-          ? await this.repo.findOwned(parsed.data.id, owner)
-          : await this.repo.findByEndpoint(parsed.data.endpoint);
-      // A device that is not the caller's is "not found", whichever way it was
-      // named — the answer must not say whether the endpoint exists.
-      if (!row || row.admin_user_id !== owner) return notFound("端末");
-      if (row.revoked_at) return ok(null);
-      await this.db.batch([
-        this.repo.revokeStatement(row.id, nowIso()),
-        this.audit.statement({
-          actor,
-          action: "push.unsubscribed",
-          targetType: "system",
-          targetId: owner,
-          metadata: { subscriptionId: row.id },
-        }),
-      ]);
-      return ok(null);
-    } catch (error) {
-      return internalFailure("notification.revoke", error);
     }
   }
 }

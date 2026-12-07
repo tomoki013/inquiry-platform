@@ -132,35 +132,6 @@ it("decrypts only once through the registry/aggregate adapters", async () => {
   ]);
   expect((await repo.detail(id))!.subject).toBe(foreign);
 });
-it("protects push destinations and preserves stable resubscription ownership", async () => {
-  const { NotificationRepository } = await import("../src/db/notifications");
-  const { privateCipher } = await import("../src/privacy/crypto");
-  const cipher = privateCipher({
-    PII_ENCRYPTION_KEYS: keys,
-    PII_HASH_KEY: "mGwI7beShqXywjxI1YFnQr+oubt8YMwKbu3lhy3u9vQ=",
-    PII_REQUIRED: "true",
-  });
-  const db = privateDatabase(testEnv.DB, cipher);
-  const repo = new NotificationRepository(db);
-  const input = {
-    id: crypto.randomUUID(),
-    adminUserId: "operator@example.test",
-    endpoint: "https://push.example.test/private-credential",
-    p256dh: "private-browser-key",
-    auth: "private-auth",
-    deviceName: "Private Device",
-    at: new Date().toISOString(),
-  };
-  await db.batch([repo.upsertStatement(input)]);
-  await db.batch([repo.upsertStatement({ ...input, auth: "updated-private-auth" })]);
-  const raw = (await testEnv.DB.prepare("SELECT * FROM push_subscriptions").all()).results;
-  expect(raw).toHaveLength(1);
-  expect(JSON.stringify(raw)).not.toContain("private-credential");
-  expect(JSON.stringify(raw)).not.toContain("private-browser-key");
-  expect(JSON.stringify(raw)).not.toContain("Private Device");
-  expect((await repo.findByEndpoint(input.endpoint))?.auth).toBe("updated-private-auth");
-  expect((await repo.deliverable())[0]?.endpoint).toBe(input.endpoint);
-});
 it("migrates active and sealed legacy copies without dropping the old write fence", async () => {
   const { storageMigration, sealStorageSql } = await import("../src/storage/migration");
   const { storageTables } = await import("../src/storage/schema");

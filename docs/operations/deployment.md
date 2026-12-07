@@ -38,7 +38,7 @@ export default ({ bindings, defineConfig, triggers }) =>
 |---|---|
 | `worker.name` | Worker 名。`admin.config.ts` と `mail-ingress.config.ts` の `bindings.worker({ worker })` は Core の Worker 名に合わせる |
 | `api.config.ts` の `bindings.d1` / `bindings.r2` | `cf d1 create --name <name>` / `cf r2 buckets create` で作った資源 |
-| `api.config.ts` の `bindings.text` / `bindings.json` | 送受信アドレス、`ADMIN_ORIGIN`（旧互換の origin）、`OPERATOR_TICKET_URL_TEMPLATE`、`VAPID_*`、`BRANDING`、`SIGNED_MODERATION` |
+| `api.config.ts` の `bindings.text` / `bindings.json` | 送受信アドレス、`ADMIN_ORIGIN`（旧互換の origin）、`OPERATOR_TICKET_URL_TEMPLATE`、`BRANDING`、`SIGNED_MODERATION` |
 | `api.config.ts` の `bindings.worker` | Moderation adapter を実装した Project の Worker（`SIGNED_MODERATION` の値と同じ binding 名） |
 | `admin.config.ts` の `domains` | API gateway のホスト名（custom domain） |
 | `admin.config.ts` の `bindings.text` | `ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`ADMIN_ORIGIN`（cookie 認証する利用者クライアントの Origin）、`DEFAULT_ADMIN_ROLE`（任意で `ADMIN_ROLES`） |
@@ -217,7 +217,7 @@ Service Binding は相手の Worker が存在しないと作れないので、�
 3. **Secret**（Core。`cf workers secrets update <NAME> --worker <Core の Worker 名> --type secret_text`、または Cloudflare のダッシュボード）:
    - `HASH_PEPPER`（必須。`openssl rand -hex 32`。通報が入った後に変えると仮名 ID が繋がらなくなる）
    - `MAIL_API_KEY`（任意。無ければ返信の送信ボタンだけが無効）
-   - `NOTIFICATION_EMAIL`、`VAPID_PRIVATE_KEY`（任意。[通知](notifications.md)）
+   - `NOTIFICATION_EMAIL`（任意。[通知](notifications.md)）
 4. **Core をデプロイ**して seed: `deploy.mjs <dir> deploy api`、`deploy.mjs <dir> seed`。`0011_project_mail_settings.sql` 適用後、seed の `mailSettings` は指定した Project のメール設定を同期します。未指定の Project は従来の環境変数へフォールバックします。
 5. **API gateway をデプロイ**: `deploy.mjs <dir> deploy gateway`（従来の `admin` も互換で利用可能）。
 6. **Cloudflare Access**: Zero Trust → Access → Applications で API gateway のホスト名に Self-hosted の Application を作り、AUD tag とチームドメインを `admin.config.ts` に入れて再デプロイ。未設定の間、gateway は**すべての**リクエストを拒否する（意図した失敗モード）。

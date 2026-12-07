@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./mail": "./src/mail/index.ts",
-    "./push": "./src/push/index.ts"
+    "./mail": "./src/mail/index.ts"
   },
   "scripts": {
     "check": "tsc --noEmit",

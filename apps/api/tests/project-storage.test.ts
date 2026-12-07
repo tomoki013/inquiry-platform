@@ -414,7 +414,7 @@ describe("partitioned entrypoints", () => {
       ok: false,
       error: { code: "NOT_FOUND" },
     });
-    expect(await db.prepare("SELECT COUNT(*) n FROM delivery_jobs").first("n")).toBe(4);
+    expect(await db.prepare("SELECT COUNT(*) n FROM delivery_jobs").first("n")).toBe(2);
   });
 
   it("preserves project mail settings, separates provider keys and never mails internal notes", async () => {

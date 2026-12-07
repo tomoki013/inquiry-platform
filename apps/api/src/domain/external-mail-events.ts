@@ -1,6 +1,5 @@
 import { nowIso } from "@inquiry-platform/core";
 import type { AdminCoreEnv } from "../env";
-import { sharedNotificationPublisher } from "../notification-gateway";
 import type { ProjectRegistry } from "../storage/database";
 import { sha256Hex } from "./identity";
 
@@ -38,7 +37,7 @@ export function mailEvent(
 
 export async function dispatchExternalMailEvents(env: AdminCoreEnv, registry: ProjectRegistry) {
   if (env.EXTERNAL_MAIL_OPERATORS === undefined) return;
-  const hub = sharedNotificationPublisher(env) ?? env.NOTIFICATION_HUB;
+  const hub = env.NOTIFICATION_HUB;
   await env.DB.prepare("DELETE FROM external_mail_events WHERE created_at<?")
     .bind(new Date(Date.now() - 90 * 86_400_000).toISOString())
     .run();

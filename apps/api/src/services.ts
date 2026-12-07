@@ -1,7 +1,6 @@
 import { fail, parseBranding } from "@inquiry-platform/core";
 import type { MailProvider } from "@inquiry-platform/notification/mail";
 import { ResendMailProvider, UnconfiguredMailProvider } from "@inquiry-platform/notification/mail";
-import { importVapid, sendWebPush, type VapidSigner } from "@inquiry-platform/notification/push";
 import { AppRepository } from "./db/apps";
 import { AuditRepository } from "./db/audit";
 import { NotificationRepository } from "./db/notifications";
@@ -14,7 +13,6 @@ import { DeliveryError, DeliveryJobs } from "./domain/delivery-jobs";
 import { ExternalMailImports } from "./domain/external-mail-imports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
-import { postDiscordNotification } from "./domain/notification-discord";
 import { publishTicketNotice } from "./domain/notification-hub";
 import { NotificationService, type TicketCreatedRef } from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
@@ -24,17 +22,12 @@ import { SupportService } from "./domain/support-service";
 import { TicketService } from "./domain/ticket-service";
 import { findInboundReplyThread } from "./domain/ticket-threading";
 import type { AdminCoreEnv } from "./env";
-import { sharedNotificationPublisher } from "./notification-gateway";
 import { privateCipher, privateDatabase } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { projectFeatures } from "./project-features";
 import { projectMailResolver, projectSenderDomains, projectSupportAddresses } from "./project-mail";
 import { aggregateDatabase, ProjectRegistry } from "./storage/database";
 import { namespacedSupportKey } from "./storage/files";
-
-type DiscordBot = {
-  postInquiry(ticketNumber: string, jobId: string): Promise<boolean | "waiting_for_channel">;
-};
 
 // Wiring: every service the entrypoints use, built from the environment.
 /**
@@ -67,7 +60,6 @@ function buildLocalServices(
   const delivery = (appId: string | undefined) =>
     resolveDelivery(appId ?? env.DEFAULT_MAIL_PROJECT_ID);
 
-  const vapid = lazyVapid(env);
   const ticketUrlTemplate =
     env.OPERATOR_TICKET_URL_TEMPLATE ?? `${env.ADMIN_ORIGIN}/tickets/{ticketNumber}`;
   const notifications = new NotificationService(
@@ -75,13 +67,6 @@ function buildLocalServices(
     new NotificationRepository(env.DB),
     audit,
     mail,
-    {
-      vapid,
-      send: (target, payload) =>
-        vapid
-          ? sendWebPush(target, payload, vapid)
-          : Promise.resolve({ ok: false, gone: false, reason: "payload" }),
-    },
     {
       notifyEmail: env.NOTIFICATION_EMAIL,
       from: `${env.SUPPORT_FROM_NAME} <${env.NOREPLY_EMAIL}>`,
@@ -98,19 +83,6 @@ function buildLocalServices(
       },
     },
   );
-  const bindings = env as unknown as Record<string, unknown>;
-  const discordWebhook = (binding: string | undefined) => {
-    const value = binding && Object.hasOwn(bindings, binding) ? bindings[binding] : undefined;
-    return typeof value === "string" ? value.trim() : "";
-  };
-  const discordBot = (binding: string): DiscordBot | undefined => {
-    const value = Object.hasOwn(bindings, binding) ? bindings[binding] : undefined;
-    return value &&
-      typeof value === "object" &&
-      typeof (value as Partial<DiscordBot>).postInquiry === "function"
-      ? (value as DiscordBot)
-      : undefined;
-  };
   let inbound: InboundJobs;
   const jobs = new DeliveryJobs(env.DB, async (row) => {
     if (row.kind === "inbound_email") return inbound.process(row);
@@ -125,7 +97,6 @@ function buildLocalServices(
         throw new DeliveryError("ALERT_DELIVERY_FAILED");
       return;
     }
-    const channel = row.kind === "notification_email" ? "email" : "push";
     const config = features(row.service_id, payload.category === "report" ? "report" : "inquiry");
     if (!config.enabled) return;
     if (row.kind === "notification_hub") {
@@ -133,42 +104,19 @@ function buildLocalServices(
       await publishTicketNotice(env.NOTIFICATION_HUB, payload);
       return;
     }
-    if (row.kind === "notification_discord") {
-      const { discordBotBinding, discordWebhookBinding } = delivery(row.service_id);
-      if (payload.category !== "inquiry" || (!discordBotBinding && !discordWebhookBinding)) return;
-      const bot = discordBotBinding ? discordBot(discordBotBinding) : undefined;
-      const webhook = discordWebhook(discordWebhookBinding);
-      let waitingForChannel = false;
-      const sent = await notifications.discordTicketCreated(payload, async (notice) => {
-        if (discordBotBinding) {
-          const result = await bot?.postInquiry(notice.ticketNumber, row.id);
-          // The Bot has no channel to post to yet. Keep the notice queued so it is sent once the channel is
-          // ready, and show why on the delivery screen instead of dropping it.
-          waitingForChannel = result === "waiting_for_channel";
-          return result === true;
-        }
-        return Boolean(webhook) && postDiscordNotification(webhook, notice);
-      });
-      if (!sent)
-        throw new DeliveryError(
-          waitingForChannel ? "DISCORD_CHANNEL_UNAVAILABLE" : "DISCORD_NOTIFICATION_FAILED",
-        );
-      return;
-    }
-    if (!(channel === "email" ? config.notifyEmail : config.notifyPush)) return;
+    // Push and Discord jobs from before the hub took them over finish as no-ops.
+    if (row.kind !== "notification_email" || !config.notifyEmail) return;
     const outcome = await notifications.ticketCreated({
       ...payload,
       deliveryJobId: row.id,
-      channels: { email: channel === "email", push: channel === "push" },
+      channels: { email: true },
     });
     if (outcome.email === "unconfigured" && (await notifications.emailExpected(row.service_id)))
       throw new DeliveryError("MAIL_UNCONFIGURED");
-    if (outcome.email === "failed" || outcome.push.failed)
-      throw new DeliveryError("NOTIFICATION_FAILED");
+    if (outcome.email === "failed") throw new DeliveryError("NOTIFICATION_FAILED");
   });
   const withChannels = (ref: TicketCreatedRef): TicketCreatedRef => {
     const config = features(ref.appId, ref.category === "report" ? "report" : "inquiry");
-    const { discordBotBinding, discordWebhookBinding } = delivery(ref.appId);
     return {
       ...ref,
       hub:
@@ -177,12 +125,6 @@ function buildLocalServices(
           : undefined,
       channels: {
         email: config.enabled && config.notifyEmail && ref.channels?.email !== false,
-        push: config.enabled && config.notifyPush && ref.channels?.push !== false,
-        discord:
-          config.enabled &&
-          ref.category === "inquiry" &&
-          Boolean(discordBotBinding || discordWebhook(discordWebhookBinding)) &&
-          ref.channels?.discord !== false,
       },
     };
   };
@@ -281,31 +223,6 @@ function buildLocalServices(
   };
 }
 
-/**
- * The VAPID signer, imported on first use.
- *
- * `importVapid` is asynchronous and `buildServices` is not; the public key is
- * known synchronously either way, which is all an API consumer needs before
- * registering a subscription. A malformed private key surfaces as a
- * failed first send in the log, not as a Worker that will not start.
- */
-function lazyVapid(env: AdminCoreEnv): VapidSigner | undefined {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return undefined;
-  const config = {
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateKey: env.VAPID_PRIVATE_KEY,
-    subject: env.VAPID_SUBJECT ?? `mailto:${env.SUPPORT_EMAIL}`,
-  };
-  let signer: Promise<VapidSigner> | undefined;
-  return {
-    publicKey: config.publicKey,
-    authorization(endpoint, now) {
-      signer ??= importVapid(config);
-      return signer.then((ready) => ready.authorization(endpoint, now));
-    },
-  };
-}
-
 /** Route mutations before constructing a repository; aggregate SQL cannot write
  * business data. All routes are server-authored, never selected by request SQL. */
 export function buildServices(
@@ -317,7 +234,6 @@ export function buildServices(
   const bindings = env;
   env = {
     ...env,
-    NOTIFICATION_HUB: sharedNotificationPublisher(env) ?? env.NOTIFICATION_HUB,
     DB: privateDatabase(env.DB, cipher),
     PRIVATE_FILES: env.PRIVATE_FILES ? privateBucket(env.PRIVATE_FILES, cipher) : undefined,
   };

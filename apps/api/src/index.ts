@@ -16,7 +16,6 @@ import type {
   IngestInboundEmailResult,
   NotificationOverview,
   NotificationSettings,
-  PushDeviceSummary,
   ReplyTemplate,
   ReportDetail,
   ReportListPage,
@@ -54,7 +53,6 @@ import type { AdminCoreEnv } from "./env";
 import { putReportEvidence } from "./evidence";
 import { json, readBounded } from "./http";
 import { createInquiryShare, revokeInquiryShare, takeInquiryShare } from "./inquiry-share";
-import { maintainSharedNotifications } from "./notification-gateway";
 import { privateCipher } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { migratePrivateStorage } from "./privacy/maintenance";
@@ -704,12 +702,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   saveNotificationSettings(input: unknown, actor: ActorRef): Promise<Result<NotificationSettings>> {
     return this.services.notifications.saveSettings(input, actor);
   }
-  registerPushSubscription(input: unknown, actor: ActorRef): Promise<Result<PushDeviceSummary>> {
-    return this.services.notifications.register(input, actor);
-  }
-  revokePushSubscription(input: unknown, actor: ActorRef): Promise<Result<null>> {
-    return this.services.notifications.revoke(input, actor);
-  }
 
   // ---- Cross-cutting ----------------------------------------------------
 
@@ -759,11 +751,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   }
 
   async scheduled(): Promise<void> {
-    this.ctx.waitUntil(
-      maintainSharedNotifications(this.env).catch(() =>
-        console.log(JSON.stringify({ event: "notification_hub.maintenance_failed" })),
-      ),
-    );
     await this.env.DB.prepare("DELETE FROM inquiry_mcp_shares WHERE expires_at<=?")
       .bind(Date.now())
       .run()
@@ -807,7 +794,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       );
     }
     await expireReportEvidence(this.env);
-    await this.services.notifications.purgeRevoked();
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -1011,6 +997,5 @@ async function stream(
 
 export { InquiryOperations } from "./inquiry-operations";
 export { Intake } from "./intake";
-export { NotificationGateway } from "./notification-gateway";
 export { ProjectOperator } from "./project-operator";
 export { AdminCore, sha256Hex };

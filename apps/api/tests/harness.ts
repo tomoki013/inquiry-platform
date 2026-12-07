@@ -8,10 +8,6 @@ import type {
   MailResult,
   SupportReplyMail,
 } from "@inquiry-platform/notification/mail";
-import type {
-  PushDeliveryResult,
-  PushSubscriptionTarget,
-} from "@inquiry-platform/notification/push";
 import { AppRepository } from "../src/db/apps";
 import { AuditRepository } from "../src/db/audit";
 import { NotificationRepository } from "../src/db/notifications";
@@ -21,7 +17,7 @@ import { TemplateRepository } from "../src/db/templates";
 import { AppService } from "../src/domain/app-service";
 import { DashboardService } from "../src/domain/dashboard-service";
 import { ModerationRegistry } from "../src/domain/moderation";
-import { NotificationService, type PushTransport } from "../src/domain/notification-service";
+import { NotificationService } from "../src/domain/notification-service";
 import { ReplyService } from "../src/domain/reply-service";
 import { ReportService } from "../src/domain/report-service";
 import { SupportService } from "../src/domain/support-service";
@@ -128,7 +124,6 @@ export async function reset(): Promise<void> {
     "ticket_sources",
     "tickets",
     "ticket_numbers",
-    "push_subscriptions",
     "admin_notification_settings",
     "service_components",
     "ticket_categories",
@@ -201,37 +196,6 @@ export class FakeMailProvider implements MailProvider {
   }
 }
 
-/**
- * A push transport that records instead of posting.
- *
- * `answer` decides what the push service "said" for an endpoint; the default
- * is acceptance. `sent` holds the payload exactly as it would have been
- * encrypted, which is what the PII tests read.
- */
-export class FakePushTransport implements PushTransport {
-  sent: Array<{ endpoint: string; payload: string }> = [];
-  answers = new Map<string, PushDeliveryResult>();
-  throwNext = false;
-
-  readonly vapid: PushTransport["vapid"];
-
-  /** `configured: false` is an environment with no VAPID keys. */
-  constructor(configured = true) {
-    this.vapid = configured
-      ? { publicKey: "BFAKE-public-key", authorization: () => Promise.resolve("vapid") }
-      : undefined;
-  }
-
-  send(target: PushSubscriptionTarget, payload: string): Promise<PushDeliveryResult> {
-    if (this.throwNext) {
-      this.throwNext = false;
-      return Promise.reject(new Error("push transport exploded"));
-    }
-    this.sent.push({ endpoint: target.endpoint, payload });
-    return Promise.resolve(this.answers.get(target.endpoint) ?? { ok: true, status: 201 });
-  }
-}
-
 export interface Harness {
   /** Pass to `new TicketService(h.db, h.moderation)` so Tickets obey the same
    * signed-moderation rule the report service does. */
@@ -243,7 +207,6 @@ export interface Harness {
   dashboard: DashboardService;
   audit: AuditRepository;
   mail: FakeMailProvider;
-  push: FakePushTransport;
   notifications: NotificationService;
   /** Waits for every notification the services fired so far. Production runs
    * them in `ctx.waitUntil`; here they are collected instead. */
@@ -256,7 +219,6 @@ export async function harness(
     database?: D1Database;
     mail?: FakeMailProvider;
     moderation?: ModerationAdapter;
-    push?: FakePushTransport;
     /** Unset means "no mail channel", like an environment without the Secret. */
     notifyEmail?: string;
     delivery?: (appId: string | undefined) => ProjectMailDelivery;
@@ -278,13 +240,11 @@ export async function harness(
   // A project whose reports need a signed decision: listed, with or without
   // a reachable adapter.
   const moderation = new ModerationRegistry(new Map([["orbit", options.moderation]]));
-  const push = options.push ?? new FakePushTransport();
   const notifications = new NotificationService(
     db,
     new NotificationRepository(db),
     auditRepo,
     mail,
-    push,
     {
       notifyEmail: options.notifyEmail,
       from: "Example Support <notification@example.com>",
@@ -346,7 +306,6 @@ export async function harness(
     db,
     moderation,
     mail,
-    push,
     notifications,
     settled: async () => {
       await Promise.all(pending.splice(0));

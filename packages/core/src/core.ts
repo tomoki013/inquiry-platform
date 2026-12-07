@@ -18,13 +18,7 @@ import type {
   ExternalMailReviewActor,
 } from "./external-mail";
 import type { ModerationProposal } from "./moderation";
-import type {
-  NotificationOverview,
-  NotificationSettings,
-  PushDeviceSummary,
-  RegisterPushSubscriptionInput,
-  RevokePushSubscriptionInput,
-} from "./notifications";
+import type { NotificationOverview, NotificationSettings } from "./notifications";
 import type {
   AppliedTemplate,
   ApplyTemplateInput,
@@ -278,23 +272,12 @@ export interface AdminCoreApi {
   removeAppLink(linkId: string, actor: ActorRef): Promise<Result<AppDetail>>;
 
   // ---- Notifications ----------------------------------------------------
-  /** The signed-in operator's settings and devices. Never an endpoint or a key. */
+  /** The signed-in operator's notification settings. */
   notificationOverview(actor: ActorRef): Promise<Result<NotificationOverview>>;
   saveNotificationSettings(
     input: NotificationSettings,
     actor: ActorRef,
   ): Promise<Result<NotificationSettings>>;
-  /** Upserts on `endpoint` for the acting operator only: a subscription is a
-   * device's, and a second operator presenting the same endpoint is refused. */
-  registerPushSubscription(
-    input: RegisterPushSubscriptionInput,
-    actor: ActorRef,
-  ): Promise<Result<PushDeviceSummary>>;
-  /** Marks revoked. Only the owner can, and only their own devices are found. */
-  revokePushSubscription(
-    input: RevokePushSubscriptionInput,
-    actor: ActorRef,
-  ): Promise<Result<null>>;
 
   // ---- Cross-cutting ----------------------------------------------------
   /** Names and addresses the console shows. Not a Result: it cannot fail. */

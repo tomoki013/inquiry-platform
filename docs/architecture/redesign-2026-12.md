@@ -13,7 +13,7 @@
 | `ProjectStatus` RPC | 作らない。既存の `InquiryOperations.countUntriagedInquiries()`（props `project`）を読み取り専用の入口として使う |
 | 通知基盤の単独 D1 | 実施。D1 `tomokichi-notification`、Worker 名は `tomokichi-notification` のまま（Telegram の Webhook URL は変わらない） |
 | Discord の Bot を 2 つ | 1 つにする。Product Request Hub（PRH）を廃止し、その Bot を通知基盤のプラグインへ移す（tomokichi-notification#5）。Zakkary 固有の `/ops` は zakkary-analytics が答える |
-| 運用者メール・Web Push の移設 | 今回は移さない。Core に残し、段階 3 で扱う |
+| 運用者メール・Web Push の移設 | 運用者メールは Core に残す（利用中で、新しい Secret が要らない）。Web Push は購読 0 件のため削除（段階 3） |
 
 実装済み:
 
@@ -21,7 +21,9 @@
 - 通知基盤の Discord プラグイン（配信先 `discord`、`DiscordMessages`、コマンド中継、設定の自動同期）: tomokichi-notification#5。
 - Core のコード変更は不要。切り替えは設定だけで済む（tomokichi-studio `deploy/notification/README.md`）。
 
-残り: 段階 3（Core から `notification-service`・`-discord`・`-gateway`・Push/VAPID・`tomokichi-notifications` 依存を消す）、段階 4・5。
+- 段階 3: v0.22.0。Core から `notification-discord`・`notification-gateway`・Push/VAPID・同居の通知基盤・`tomokichi-notifications` 依存を削除し、migration 0031 で `push_subscriptions` と `notification_hub_*` 表を消した。`notification-service` は運用者メールだけを扱う。`InquiryOperations` は zakkary-analytics の `/ops` が使うので残す。
+
+残り: 段階 4・5。
 
 ## 1. 何が問題か
 

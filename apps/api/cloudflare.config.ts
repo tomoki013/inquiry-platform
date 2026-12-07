@@ -37,12 +37,6 @@ const placeholder = defineConfig({
       OPERATOR_TICKET_URL_TEMPLATE: bindings.text(
         "https://operator.example.com/tickets/{ticketNumber}",
       ),
-      // Web Push. The public key is handed to every client that subscribes, so
-      // it is a var; the private half is the Secret `VAPID_PRIVATE_KEY`. Empty
-      // means push is unavailable. Generate a
-      // pair with `pnpm --filter @inquiry-platform/api run vapid:generate`.
-      VAPID_PUBLIC_KEY: bindings.text(""),
-      VAPID_SUBJECT: bindings.text("mailto:support@example.com"),
       // Everything this deployment calls itself. Code reads it through
       // `parseBranding` (packages/core/src/branding.ts) and never names it.
       // Every field is optional; see docs/architecture/overview.md §4.
