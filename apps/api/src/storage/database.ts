@@ -16,14 +16,33 @@ export interface ProjectStorage {
   state: "copying" | "active";
 }
 
-/** A registry is invocation-local. Never cache its state across RPCs or cutover. */
+/** How long a sealed registry is reused inside one invocation. */
+const SEALED_REGISTRY_MS = 30_000;
+
+/**
+ * A registry is invocation-local and is never shared across RPCs.
+ *
+ * Inside one invocation it remembers the storage table only once the
+ * deployment is sealed (`project_storage_required` = 1 and every row active):
+ * after that nothing moves, and re-reading it for every statement was most of
+ * this database's reads. While any Project is still copying, every call reads
+ * the table again, as cutover needs.
+ */
 export class ProjectRegistry {
+  #sealed?: { at: number; entries: ProjectStorage[] };
+  #services = new Map<string, { at: number; active: boolean }>();
+
   constructor(
     readonly raw: D1Database,
     private readonly cipher?: PrivateCipher,
   ) {}
 
+  #fresh(at: number) {
+    return Date.now() - at < SEALED_REGISTRY_MS;
+  }
+
   async entries(): Promise<ProjectStorage[]> {
+    if (this.#sealed && this.#fresh(this.#sealed.at)) return this.#sealed.entries;
     const rows = await this.raw
       .prepare("SELECT * FROM project_storage ORDER BY project_id")
       .all<ProjectStorage>();
@@ -31,15 +50,37 @@ export class ProjectRegistry {
       validatePrefix(row.table_prefix);
       if (row.schema_version !== 1) throw new Error("UnsupportedStorageSchema");
     }
+    if (rows.results.every((row) => row.state === "active") && (await this.required()))
+      this.#sealed = { at: Date.now(), entries: rows.results };
     return rows.results;
   }
 
+  /** True once the deployment is sealed. Only `true` is remembered. */
+  async required(): Promise<boolean> {
+    if (this.#sealed && this.#fresh(this.#sealed.at)) return true;
+    const row = await this.raw
+      .prepare("SELECT value FROM platform_settings WHERE key='project_storage_required'")
+      .first<{ value: string }>();
+    return row?.value === "1";
+  }
+
+  async #active(projectId: string): Promise<boolean> {
+    const known = this.#services.get(projectId);
+    if (known && this.#fresh(known.at)) return known.active;
+    const active = Boolean(
+      await this.raw
+        .prepare("SELECT id FROM services WHERE id=? AND is_active=1")
+        .bind(projectId)
+        .first(),
+    );
+    // Only a hit is remembered: a Project registered later in this invocation
+    // must not be refused.
+    if (active) this.#services.set(projectId, { at: Date.now(), active });
+    return active;
+  }
+
   async forProject(projectId: string): Promise<D1Database> {
-    const registered = await this.raw
-      .prepare("SELECT id FROM services WHERE id=? AND is_active=1")
-      .bind(projectId)
-      .first();
-    if (!registered) throw new Error("UnknownStorageProject");
+    if (!(await this.#active(projectId))) throw new Error("UnknownStorageProject");
     const entry = (await this.entries()).find((row) => row.project_id === projectId);
     if (entry?.state === "active")
       return privateDatabase(
@@ -48,10 +89,7 @@ export class ProjectRegistry {
         entry.project_id,
         false,
       );
-    const required = await this.raw
-      .prepare("SELECT value FROM platform_settings WHERE key='project_storage_required'")
-      .first<{ value: string }>();
-    if (required?.value === "1") throw new Error("ProjectStorageUnavailable");
+    if (await this.required()) throw new Error("ProjectStorageUnavailable");
     return privateDatabase(this.raw, this.cipher, projectId, false);
   }
 
@@ -140,12 +178,7 @@ export function aggregateDatabase(
     if (target && mentioned.has(target)) throw new Error("AggregateStorageIsReadOnly");
     const scope = await access;
     const entries = await registry.entries();
-    const required =
-      (
-        await raw
-          .prepare("SELECT value FROM platform_settings WHERE key='project_storage_required'")
-          .first<{ value: string }>()
-      )?.value === "1";
+    const required = await registry.required();
     const active = entries.filter((row) => row.state === "active");
     const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
     const ctes = [...mentioned].map((name) => {

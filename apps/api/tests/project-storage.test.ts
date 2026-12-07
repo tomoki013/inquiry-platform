@@ -612,6 +612,46 @@ describe("partitioned entrypoints", () => {
     await expect(new ProjectRegistry(db).forSlug("new-project")).rejects.toThrow(/Unavailable/);
   });
 
+  it("reads the storage table once per invocation only after the deployment is sealed", async () => {
+    const counting = () => {
+      const seen: string[] = [];
+      const wrapped = new Proxy(db, {
+        get(target, key) {
+          if (key === "prepare")
+            return (sql: string) => {
+              seen.push(sql);
+              return target.prepare(sql);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const reads = (needle: string) => seen.filter((sql) => sql.includes(needle)).length;
+      return { registry: new ProjectRegistry(wrapped), reads };
+    };
+    const id = async (slug: string) =>
+      (await db.prepare("SELECT id FROM apps WHERE slug=?").bind(slug).first<string>("id")) ?? "";
+    const orbit = await id("orbit");
+    const prism = await id("prism");
+    const open = counting();
+    await open.registry.forProject(orbit);
+    await open.registry.forProject(orbit);
+    expect(open.reads("FROM project_storage")).toBe(2);
+
+    await activate("unassigned");
+    await execute(sealStorageSql());
+    const sealed = counting();
+    await sealed.registry.forProject(orbit);
+    await sealed.registry.forProject(orbit);
+    await sealed.registry.forProject(prism);
+    expect(sealed.reads("FROM project_storage")).toBe(1);
+    expect(sealed.reads("project_storage_required")).toBe(1);
+    expect(sealed.reads("FROM services")).toBe(2);
+    await expect(sealed.registry.forProject("missing")).rejects.toThrow(/UnknownStorageProject/);
+    await expect(sealed.registry.forProject("missing")).rejects.toThrow(/UnknownStorageProject/);
+    expect(sealed.reads("FROM services")).toBe(4);
+  });
+
   it("keeps report decisions independent from support mail and general ticket changes", async () => {
     const entry = bind(Intake, ["orbit"]).entry;
     const result = await entry.submitReport(report("orbit"));
