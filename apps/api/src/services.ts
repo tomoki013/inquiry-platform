@@ -138,14 +138,21 @@ function buildLocalServices(
       if (payload.category !== "inquiry" || (!discordBotBinding && !discordWebhookBinding)) return;
       const bot = discordBotBinding ? discordBot(discordBotBinding) : undefined;
       const webhook = discordWebhook(discordWebhookBinding);
+      let waitingForChannel = false;
       const sent = await notifications.discordTicketCreated(payload, async (notice) => {
         if (discordBotBinding) {
           const result = await bot?.postInquiry(notice.ticketNumber, row.id);
-          return result === true || result === "waiting_for_channel";
+          // The Bot has no channel to post to yet. Keep the notice queued so it is sent once the channel is
+          // ready, and show why on the delivery screen instead of dropping it.
+          waitingForChannel = result === "waiting_for_channel";
+          return result === true;
         }
         return Boolean(webhook) && postDiscordNotification(webhook, notice);
       });
-      if (!sent) throw new DeliveryError("DISCORD_NOTIFICATION_FAILED");
+      if (!sent)
+        throw new DeliveryError(
+          waitingForChannel ? "DISCORD_CHANNEL_UNAVAILABLE" : "DISCORD_NOTIFICATION_FAILED",
+        );
       return;
     }
     if (!(channel === "email" ? config.notifyEmail : config.notifyPush)) return;
