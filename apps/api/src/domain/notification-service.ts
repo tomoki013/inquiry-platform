@@ -43,7 +43,22 @@ export interface TicketCreatedRef {
  */
 export type NotificationHook = ((ref: TicketCreatedRef) => void) & {
   statements?: (ref: TicketCreatedRef) => D1PreparedStatement[];
+  /** A person wrote again on an existing conversation: tells the hub, if the
+   * project uses it. Same pattern: the statements join the caller's batch,
+   * the call runs the job after it committed. */
+  reply?: (ref: ReplyReceivedRef) => void;
+  replyStatements?: (ref: ReplyReceivedRef) => D1PreparedStatement[];
 };
+
+export interface ReplyReceivedRef {
+  /** The support thread. The ticket is found from it. */
+  threadId: string;
+  /** The inbound message just filed. One notice per message. */
+  messageId: string;
+  appId: string;
+  category: TicketNotificationCategory;
+  hub?: { fallbackTicketUrlTemplate: string };
+}
 
 export interface NotificationConfig {
   /** Where the operator alert goes. A Secret. Unset means no mail channel. */

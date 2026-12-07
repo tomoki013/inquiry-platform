@@ -116,6 +116,51 @@ describe("Intake: contacts", () => {
     expect(publish).toHaveBeenCalledTimes(2);
   });
 
+  it("tells the hub once about each reply on an existing conversation, and not about an auto-reply", async () => {
+    const publish = vi.fn(async (_project: string, _event: object) => ({ status: "accepted" }));
+    const env = { ...testEnv, NOTIFICATION_HUB: { publish } };
+    const pending: Promise<unknown>[] = [];
+    const services = buildServices(env, (work) => void pending.push(work));
+    const mail = (overrides: Record<string, unknown>) =>
+      services.support.ingestInboundEmail(
+        {
+          appSlug: "prism",
+          from: "reader@example.com",
+          to: "support@example.com",
+          subject: "Private subject",
+          bodyText: "Private message",
+          ...overrides,
+        },
+        { type: "email", id: "mail-ingress" },
+      );
+    const opened = await mail({ messageId: "<first@example.com>" });
+    expect(opened).toMatchObject({ ok: true, value: { newThread: true } });
+    const again = { messageId: "<second@example.com>", inReplyTo: "<first@example.com>" };
+    expect(await mail(again)).toMatchObject({ ok: true, value: { newThread: false } });
+    expect(await mail(again)).toMatchObject({ ok: true, value: { duplicate: true } });
+    await mail({
+      messageId: "<away@example.com>",
+      inReplyTo: "<first@example.com>",
+      automated: true,
+    });
+    await Promise.all(pending);
+
+    expect(publish.mock.calls.map(([, event]) => (event as { kind: string }).kind)).toEqual([
+      "contact.received",
+      "mail.reply_received",
+    ]);
+    expect(publish).toHaveBeenLastCalledWith(
+      "prism",
+      expect.objectContaining({
+        id: expect.stringMatching(/^ticket:.+:reply:.+/),
+        title: "新規返信",
+        body: expect.stringMatching(/^TK-.*\nhttps:\/\//),
+        requiresAction: true,
+      }),
+    );
+    expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Private|reader@example/);
+  });
+
   it("returns the first ticket for a retried key", async () => {
     const { client } = bind(projectApi);
     const first = await client.createContact(contact());

@@ -15,6 +15,14 @@ type NotificationIntent = {
   hub?: { fallbackTicketUrlTemplate: string };
 };
 
+type ReplyIntent = {
+  threadId: string;
+  messageId: string;
+  category: string;
+  hub?: { fallbackTicketUrlTemplate: string };
+};
+const replyJobId = (messageId: string) => `notify-hub-reply-${messageId}`;
+
 export type JobKind = OperatorDeliveryJob["kind"];
 export interface JobRow {
   id: string;
@@ -111,6 +119,37 @@ export class DeliveryJobs {
       );
     }
     return statements;
+  }
+  /** The hub notice for a reply on an existing conversation. Nothing without `hub`. */
+  replyStatements(ref: ReplyIntent): D1PreparedStatement[] {
+    if (!ref.hub) return [];
+    const at = new Date(this.clock()).toISOString();
+    return [
+      this.db
+        .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
+          SELECT ?,t.service_id,'notification_hub',json_object(
+            'ticketId',t.id,'category',?,'project',s.slug,'ticketNumber',t.ticket_number,
+            'ticketUrlTemplate',COALESCE(NULLIF(m.ticket_url_template,''),?),
+            'event','reply','messageId',?
+          ),?,?,? FROM tickets t
+          JOIN services s ON s.id=t.service_id
+          LEFT JOIN app_mail_settings m ON m.app_id=s.id
+          WHERE t.id=COALESCE((SELECT ticket_id FROM ticket_sources WHERE source_type='support' AND source_id=?),?)`)
+        .bind(
+          replyJobId(ref.messageId),
+          ref.category,
+          ref.hub.fallbackTicketUrlTemplate,
+          ref.messageId,
+          at,
+          at,
+          at,
+          ref.threadId,
+          ref.threadId,
+        ),
+    ];
+  }
+  async enqueueReply(ref: ReplyIntent): Promise<void> {
+    if (ref.hub) await this.run(replyJobId(ref.messageId));
   }
   async enqueueNotification(ref: NotificationIntent): Promise<void> {
     const statements = this.notificationStatements(ref);

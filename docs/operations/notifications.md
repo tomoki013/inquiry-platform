@@ -1,6 +1,6 @@
 # Support 通知
 
-最終更新: 2026-12-07。Core が送る運用者向けの通知は 2 つだけになった。運用者へのメールと、通知基盤（tomokichi-notification）への新着イベントである。Telegram・Discord などの配信先は通知基盤が持つ。Web Push は v0.22.0 で削除した。
+最終更新: 2026-12-07。Core が送る運用者向けの通知は 2 つだけになった。運用者へのメールと、通知基盤（tomokichi-notification）へのイベント（新着と返信）である。Telegram・Discord などの配信先は通知基盤が持つ。Web Push は v0.22.0 で削除した。
 
 ## 責務分離
 
@@ -20,7 +20,12 @@ Project → Intake.submitContact / Intake.submitReport
   → Core: D1 batch (ticket + message + audit + 配送ジョブ)
       ├─ notification_email : 番号 + 種別 + Project 名 + リンク
       └─ notification_hub   : contact.received / report.received（番号と HTTPS リンク）
+
+既存の会話へのメール返信 → Core: D1 batch (message + 配送ジョブ)
+      └─ notification_hub   : mail.reply_received「新規返信」（番号と HTTPS リンク）
 ```
+
+返信の通知は v0.23.0 から。メッセージごとに 1 回で、自動応答（不在通知など）は送らない。外部メールを使う Project（`EXTERNAL_MAIL_OPERATORS`）は、これまでどおり外部メールのイベントとして同じ `mail.reply_received` を送る。通知基盤では `mail.reply_received` の経路を設定すれば受け取れる（`event: "*"` なら設定不要）。
 
 通知失敗は Ticket 作成を失敗させない。配送ジョブは Ticket と同じ batch で積み、失敗したら再試行する（[配送・受信処理の復旧](delivery-jobs.md)）。再送された受付は既存 Ticket を返し、通知も 1 回だけ送る。
 
