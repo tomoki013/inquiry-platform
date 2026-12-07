@@ -237,3 +237,44 @@ describe("logging", () => {
     expect(written).toContain("mail.queued");
   });
 });
+
+describe("external mail import route", () => {
+  const address = "import-0123456789abcdef0123456789abcdef@example.com";
+  const routes = JSON.stringify([
+    {
+      address,
+      projectSlug: "orbit",
+      operatorEmail: "someone@example.com",
+      operatorId: "subject-1",
+    },
+  ]);
+  const auth = "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com\r\n";
+  it("routes authorized forwarding to the import endpoint only", async () => {
+    const { env, fetchStub, objects } = makeEnv({
+      MAIL_IMPORT_ROUTES: routes,
+      MAIL_IMPORT_TRUST_CLOUDFLARE_MX: "true",
+    });
+    const mail = new FakeMessage("someone@example.com", address, auth + RAW);
+    await worker.email(mail as never, env, ctx);
+    expect(mail.forwardedTo).toEqual([]);
+    expect(objects.size).toBe(0);
+    const [url, options] = fetchStub.mock.calls[0] ?? [];
+    expect(url).toMatch(/internal\/mail-ingress\/import\/orbit$/);
+    expect(new Headers(options?.headers).get("X-Mail-Authentication")).toBe("authenticated");
+  });
+  it("fails closed when a reserved address has no rule", async () => {
+    const { env, fetchStub } = makeEnv();
+    const mail = new FakeMessage("someone@example.com", address, auth + RAW);
+    await worker.email(mail as never, env, ctx);
+    expect(mail.forwardedTo).toEqual([]);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+  it("quarantines when the receiving MX is not enabled as a trusted boundary", async () => {
+    const { env, fetchStub } = makeEnv({ MAIL_IMPORT_ROUTES: routes });
+    const mail = new FakeMessage("someone@example.com", address, auth + RAW);
+    await worker.email(mail as never, env, ctx);
+    expect(new Headers(fetchStub.mock.calls[0]?.[1]?.headers).get("X-Mail-Authentication")).toBe(
+      "quarantine",
+    );
+  });
+});

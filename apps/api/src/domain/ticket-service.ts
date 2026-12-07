@@ -133,7 +133,11 @@ export class TicketService {
       return internalFailure("ticket.source", e);
     }
   }
-  async list(raw: unknown, scope: Scope = Scope.all): Promise<Result<TicketPage>> {
+  async list(
+    raw: unknown,
+    scope: Scope = Scope.all,
+    external?: { actorId: string; origin?: string; unread?: string },
+  ): Promise<Result<TicketPage>> {
     const parsed = ticketListSchema.safeParse(raw ?? {});
     if (!parsed.success) return validationFailure(parsed.error);
     const input = parsed.data,
@@ -198,8 +202,30 @@ export class TicketService {
       values.push(input.next === "TODAY" ? today : at);
       where.push("status NOT IN ('RESOLVED','CLOSED')");
     }
+    const select = external
+      ? `SELECT base.*,
+         COALESCE((SELECT i.source FROM external_mail_imports i
+           WHERE i.project_id=base.service_id AND i.thread_id=base.thread_id AND state='approved'
+           ORDER BY i.owns_thread DESC,i.approved_at LIMIT 1),
+           CASE WHEN base.operator_source='email' THEN 'direct'
+             WHEN base.operator_source='web_form' THEN 'web_form' ELSE 'operator' END) AS mail_origin,
+         EXISTS(SELECT 1 FROM ticket_messages m WHERE m.ticket_id=base.id AND m.direction='INBOUND'
+           AND m.visibility='PUBLIC' AND m.created_at>COALESCE(r.last_read_at,'')) AS unread
+        FROM (${SELECT}) base LEFT JOIN external_mail_read_state r ON
+          r.project_id=base.service_id AND r.ticket_id=base.id AND r.actor_id=?`
+      : SELECT;
+    if (external?.origin) {
+      where.push("mail_origin=?");
+      values.push(external.origin);
+    }
+    if (external?.unread) where.push(external.unread === "true" ? "unread=1" : "unread=0");
+    const bindings = [
+      ...this.clockBindings(at),
+      ...(external ? [external.actorId] : []),
+      ...values,
+    ];
     try {
-      const from = `FROM (${SELECT}) q WHERE ${where.join(" AND ")}`;
+      const from = `FROM (${select}) q WHERE ${where.join(" AND ")}`;
       if (input.query) {
         const needle = input.query.toLocaleLowerCase();
         const matches: Ticket[] = [];
@@ -211,7 +237,7 @@ export class TicketService {
             .prepare(
               `SELECT q.*,(SELECT json_group_array(m.body) FROM ticket_messages m WHERE m.ticket_id=q.id) AS private_bodies ${from} ORDER BY priority,CASE sla_state WHEN 'BREACHED' THEN 0 WHEN 'AT_RISK' THEN 1 ELSE 2 END,created_at,id LIMIT 100 OFFSET ?`,
             )
-            .bind(...this.clockBindings(at), ...values, offset)
+            .bind(...bindings, offset)
             .all<Ticket & { private_bodies: string }>();
           for (const row of result.results) {
             const bodies = JSON.parse(row.private_bodies || "[]") as string[];
@@ -242,10 +268,8 @@ export class TicketService {
           .prepare(
             `SELECT * ${from} ORDER BY priority,CASE sla_state WHEN 'BREACHED' THEN 0 WHEN 'AT_RISK' THEN 1 ELSE 2 END,created_at,id LIMIT ? OFFSET ?`,
           )
-          .bind(...this.clockBindings(at), ...values, input.limit, input.offset),
-        this.db
-          .prepare(`SELECT COUNT(*) AS total ${from}`)
-          .bind(...this.clockBindings(at), ...values),
+          .bind(...bindings, input.limit, input.offset),
+        this.db.prepare(`SELECT COUNT(*) AS total ${from}`).bind(...bindings),
       ]);
       return ok({
         items: r[0]?.results as unknown as Ticket[],

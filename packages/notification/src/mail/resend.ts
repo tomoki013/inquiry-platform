@@ -77,14 +77,21 @@ export class ResendMailProvider implements MailProvider {
             ...("alsoTo" in mail && Array.isArray(mail.alsoTo) ? (mail.alsoTo as string[]) : []),
           ],
           ...("cc" in mail && Array.isArray(mail.cc) && mail.cc.length ? { cc: mail.cc } : {}),
+          ...("bcc" in mail && Array.isArray(mail.bcc) && mail.bcc.length ? { bcc: mail.bcc } : {}),
+          ...("attachments" in mail && Array.isArray(mail.attachments) && mail.attachments.length
+            ? { attachments: mail.attachments }
+            : {}),
+          ...("externalDeliveryId" in mail && typeof mail.externalDeliveryId === "string"
+            ? { tags: [{ name: "external_mail_send", value: mail.externalDeliveryId }] }
+            : {}),
           reply_to: mail.replyTo,
           subject: mail.subject,
           text: mail.text,
           html: plainTextToSafeHtml(
             mail.text,
             mail.signatureText,
-            this.logo,
-            this.signatureAccentColor,
+            "externalDeliveryId" in mail ? undefined : this.logo,
+            "externalDeliveryId" in mail ? undefined : this.signatureAccentColor,
           ),
           ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
         }),

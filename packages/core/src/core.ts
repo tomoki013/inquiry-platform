@@ -12,6 +12,11 @@ import type { AdminRole } from "./authorization";
 import type { ConsoleProfile } from "./branding";
 import type { DashboardSummary } from "./dashboard";
 import type { Result } from "./errors";
+import type {
+  ExternalMailImportOperation,
+  ExternalMailOutboundOperation,
+  ExternalMailReviewActor,
+} from "./external-mail";
 import type { ModerationProposal } from "./moderation";
 import type {
   NotificationOverview,
@@ -86,6 +91,23 @@ export interface AdminIdentity {
  * than throws — see `errors.ts` for why.
  */
 export interface AdminCoreApi {
+  externalMailConversations(
+    project: string,
+    actor: ExternalMailReviewActor,
+    query: unknown,
+    readId?: string,
+  ): Promise<Result<unknown>>;
+  externalMailOutbound(
+    project: string,
+    actor: { id: string; canSend: boolean },
+    operation: ExternalMailOutboundOperation,
+  ): Promise<Result<unknown>>;
+  externalMailImport(
+    project: string,
+    actor: ExternalMailReviewActor,
+    operation: ExternalMailImportOperation,
+  ): Promise<Result<unknown>>;
+
   listDeliveryJobs(): Promise<Result<OperatorDeliveryPage>>;
   retryDeliveryJob(id: string, actor: ActorRef): Promise<Result<OperatorDeliveryJob>>;
   ticketReplyContext(id: string): Promise<Result<SupportThreadDetail>>;

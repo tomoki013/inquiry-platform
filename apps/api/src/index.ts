@@ -10,6 +10,9 @@ import type {
   ConsoleProfile,
   CreateReportResult,
   DashboardSummary,
+  ExternalMailImportOperation,
+  ExternalMailOutboundOperation,
+  ExternalMailReviewActor,
   IngestInboundEmailResult,
   NotificationOverview,
   NotificationSettings,
@@ -24,16 +27,25 @@ import type {
 } from "@inquiry-platform/core";
 import {
   ATTACHMENT_FILENAME_HEADER,
+  externalMailConversationFilters,
+  externalMailProject,
   fail,
   listAuditInputSchema,
   newId,
+  nowIso,
   ok,
+  statusForErrorCode,
   supportReplySubjectSchema,
   ticketDomainSchema,
 } from "@inquiry-platform/core";
+import { readInboundBytes } from "@inquiry-platform/mail-parser/journal";
 import { dispositionFor, FileStore } from "./db/files";
 import { ReportRepository } from "./db/reports";
 import { SupportRepository } from "./db/support";
+import { dispatchExternalMailEvents } from "./domain/external-mail-events";
+import { ExternalMailImports } from "./domain/external-mail-imports";
+import { ExternalMailOutbound } from "./domain/external-mail-outbound";
+import { expireExternalMailBodies } from "./domain/external-mail-retention";
 import { internalFailure, notFound, validationFailure } from "./domain/failures";
 import { sha256Hex } from "./domain/identity";
 import { expireReportEvidence } from "./domain/report-retention";
@@ -121,6 +133,135 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       return fail("FORBIDDEN", "この管理画面からは変更できない共通設定です。");
     }
     return work();
+  }
+
+  private externalImports() {
+    return new ExternalMailImports(this.env, this.services.registry);
+  }
+
+  private outboundMail() {
+    return new ExternalMailOutbound(this.env, this.services.registry);
+  }
+
+  async externalMailConversations(
+    project: string,
+    actor: ExternalMailReviewActor,
+    query: unknown,
+    readId?: string,
+  ): Promise<Result<unknown>> {
+    if (!externalMailProject.safeParse(project).success) return notFound("Project");
+    try {
+      const scope = await this.scope();
+      if (!(await this.externalImports().authorized(project, scope, actor)))
+        return notFound("Project");
+      if (readId !== undefined) {
+        const db = await this.services.registry.forProject(project);
+        const ticket = await db
+          .prepare("SELECT id FROM tickets WHERE id=? AND service_id=? AND type<>'REPORT'")
+          .bind(readId, project)
+          .first();
+        if (!ticket) return notFound("会話");
+        await this.env.DB.prepare(
+          `INSERT INTO external_mail_read_state(project_id,ticket_id,actor_id,last_read_at) VALUES(?,?,?,?)
+           ON CONFLICT(project_id,ticket_id,actor_id) DO UPDATE SET last_read_at=MAX(last_read_at,excluded.last_read_at)`,
+        )
+          .bind(project, readId, actor.id, nowIso())
+          .run();
+        return ok(null);
+      }
+      const filters = externalMailConversationFilters.safeParse(query);
+      if (!filters.success) return fail("VALIDATION_ERROR", "会話の絞り込み条件が不正です。");
+      return await this.services.tickets.list(
+        {
+          ...(query && typeof query === "object" ? query : {}),
+          service_id: project,
+          domain: "inquiry",
+        },
+        Scope.service(project),
+        { actorId: actor.id, ...filters.data },
+      );
+    } catch (error) {
+      return internalFailure("mail_conversations.operator", error);
+    }
+  }
+
+  async externalMailOutbound(
+    project: string,
+    actor: { id: string; canSend: boolean },
+    operation: ExternalMailOutboundOperation,
+  ): Promise<Result<unknown>> {
+    if (!externalMailProject.safeParse(project).success) return notFound("Project");
+    try {
+      const scope = await this.scope();
+      const outbound = this.outboundMail();
+      switch (operation.kind) {
+        case "identities":
+          return actor.canSend
+            ? await outbound.listIdentities(project, scope, actor.id)
+            : notFound("Project");
+        case "list":
+          return actor.canSend
+            ? await outbound.list(project, scope, actor.id, operation.threadId)
+            : notFound("Project");
+        case "draft":
+          return actor.canSend
+            ? await outbound.saveDraft(project, operation.input, scope, actor.id)
+            : notFound("Project");
+        case "send": {
+          if (!actor.canSend) return notFound("Project");
+          const result = await outbound.send(
+            project,
+            operation.id,
+            operation.revision,
+            scope,
+            actor.id,
+          );
+          if (result.ok)
+            this.ctx.waitUntil(
+              outbound
+                .drain()
+                .catch(() => console.log(JSON.stringify({ event: "mail_outbound.drain_failed" }))),
+            );
+          return result;
+        }
+        case "retry":
+          return actor.canSend
+            ? await outbound.retry(project, operation.id, scope, actor.id)
+            : notFound("Project");
+      }
+    } catch (error) {
+      return internalFailure("mail_outbound.operator", error);
+    }
+  }
+
+  async externalMailImport(
+    project: string,
+    actor: ExternalMailReviewActor,
+    operation: ExternalMailImportOperation,
+  ): Promise<Result<unknown>> {
+    if (!externalMailProject.safeParse(project).success) return notFound("Project");
+    try {
+      const scope = await this.scope();
+      const imports = this.externalImports();
+      switch (operation.kind) {
+        case "list":
+          return await imports.list(project, scope, actor);
+        case "detail":
+          return await imports.detail(project, operation.id, scope, actor);
+        case "manual":
+          return await imports.manual(project, operation.input, scope, actor);
+        case "upload":
+          return await imports.upload(project, operation.id, operation.bytes, scope, actor);
+        case "approve":
+          return await imports.approve(project, operation.id, operation.input, scope, actor);
+        case "relink":
+          return await imports.relink(project, operation.id, operation.threadId, scope, actor);
+        case "discard":
+          return await imports.discard(project, operation.id, scope, actor);
+      }
+    } catch (error) {
+      return internalFailure("mail_import.operator", error);
+    }
   }
 
   async ticketReplyContext(id: string): Promise<Result<SupportThreadDetail>> {
@@ -647,12 +788,56 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       .retryInquiryReceipts()
       .catch(() => console.log(JSON.stringify({ event: "inquiry_receipt.retry_failed" })));
     await this.services.reply.refreshMessageIds();
+    if (this.env.EXTERNAL_MAIL_OPERATORS !== undefined) {
+      await this.externalImports()
+        .expire()
+        .catch(() => console.log(JSON.stringify({ event: "mail_import.expiry_failed" })));
+    }
+    if (this.env.EXTERNAL_MAIL_IDENTITIES !== undefined) {
+      await this.outboundMail()
+        .drain()
+        .catch(() => console.log(JSON.stringify({ event: "mail_outbound.drain_failed" })));
+    }
+    await dispatchExternalMailEvents(this.env, this.services.registry).catch(() =>
+      console.log(JSON.stringify({ event: "mail_events.dispatch_failed" })),
+    );
+    if (this.env.EXTERNAL_MAIL_RETENTION_DAYS !== undefined) {
+      await expireExternalMailBodies(this.env, this.services.registry).catch(() =>
+        console.log(JSON.stringify({ event: "mail_retention.expiry_failed" })),
+      );
+    }
     await expireReportEvidence(this.env);
     await this.services.notifications.purgeRevoked();
   }
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const forwarded = /^\/internal\/mail-ingress\/import\/([a-z0-9-]{1,64})$/.exec(
+      url.pathname,
+    )?.[1];
+    if (forwarded && request.method === "PUT") {
+      if ((await this.scope()).limited) return json({ error: "NOT_FOUND" }, 404);
+      const operator = request.headers.get("X-Mail-Operator");
+      const decision = request.headers.get("X-Mail-Authentication");
+      if (!request.body || !operator || !["authenticated", "quarantine"].includes(decision ?? ""))
+        return json({ error: "VALIDATION_ERROR" }, 400);
+      try {
+        const bytes = await readInboundBytes(request.body);
+        const result = await this.externalImports().receive(
+          forwarded,
+          bytes,
+          operator,
+          decision === "quarantine",
+        );
+        return result.ok
+          ? json(result.value, 202)
+          : json({ error: result.error.code }, statusForErrorCode[result.error.code]);
+      } catch (error) {
+        return error instanceof RangeError
+          ? json({ error: "TOO_LARGE" }, 413)
+          : json({ error: "MAIL_QUEUE_UNAVAILABLE" }, 503);
+      }
+    }
     if (url.pathname === "/internal/privacy/backfill" && request.method === "POST") {
       if ((await this.scope()).limited) return json({ error: "FORBIDDEN" }, 403);
       const input = (await request.json()) as { project?: unknown };

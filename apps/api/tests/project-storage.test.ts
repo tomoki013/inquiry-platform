@@ -1,6 +1,10 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SupportRepository } from "../src/db/support";
+import { dispatchExternalMailEvents } from "../src/domain/external-mail-events";
+import { ExternalMailImports } from "../src/domain/external-mail-imports";
+import { ExternalMailOutbound } from "../src/domain/external-mail-outbound";
+import { expireExternalMailBodies } from "../src/domain/external-mail-retention";
 import { Scope } from "../src/domain/scope";
 import { TicketService } from "../src/domain/ticket-service";
 import { putReportEvidence } from "../src/evidence";
@@ -647,6 +651,414 @@ describe("partitioned entrypoints", () => {
     expect(await services.reports.detail(result.value.reportId)).toMatchObject({
       ok: true,
       value: { status: "reviewing" },
+    });
+  });
+});
+
+describe("external mail import review", () => {
+  const reviewer = { id: "operator-1", canReview: true, canQuarantine: true };
+  const forward = new TextEncoder().encode(
+    [
+      "From: Operator <operator@inbox.example.com>",
+      "To: import-0123456789abcdef0123456789abcdef@example.com",
+      "Subject: Fwd: Proposal",
+      "",
+      "---------- Forwarded message ----------",
+      "From: Partner <business@partner.example.com>",
+      "Reply-To: reply@partner.example.com",
+      "To: operator@inbox.example.com",
+      "Subject: Proposal",
+      "Message-ID: <import-proposal@partner.example.com>",
+      "",
+      "Imported private message",
+    ].join("\r\n"),
+  );
+
+  async function setup() {
+    await activate("orbit");
+    await activate("prism");
+    const project = await db.prepare("SELECT id FROM apps WHERE slug='orbit'").first<string>("id");
+    const other = await db.prepare("SELECT id FROM apps WHERE slug='prism'").first<string>("id");
+    if (!project || !other) throw new Error("missing test projects");
+    const env = {
+      ...testEnv,
+      EXTERNAL_MAIL_OPERATORS: { [project]: [reviewer.id], [other]: [reviewer.id] },
+      PII_ENCRYPTION_KEYS: "test1:fo7nSQUnihDRS_AnJtn82f9hSXWpfl7S84QkzKdFqic",
+      PII_HASH_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    };
+    const { registry } = buildServices(env, () => {});
+    return { project, other, env, registry, imports: new ExternalMailImports(env, registry) };
+  }
+
+  it("keeps the outer sender separate, denies review across projects and files exactly once", async () => {
+    const { project, other, imports, registry, env } = await setup();
+    const first = await imports.receive("orbit", forward, reviewer.id, false);
+    const duplicate = await imports.receive("orbit", forward, reviewer.id, false);
+    expect(duplicate).toEqual(first);
+    if (!first.ok) throw new Error(first.error.code);
+    expect(first.value.state).toBe("pending");
+    expect(await db.prepare("SELECT COUNT(*) n FROM p_orbit_support_tickets").first("n")).toBe(0);
+    expect(
+      await imports.detail(project, first.value.id, Scope.service(other), reviewer),
+    ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    expect(await imports.detail(project, first.value.id, Scope.all, reviewer)).toMatchObject({
+      ok: true,
+      value: {
+        forwardedBy: "operator@inbox.example.com",
+        candidates: [
+          {
+            from: { address: "business@partner.example.com" },
+            replyTo: [{ address: "reply@partner.example.com" }],
+          },
+        ],
+      },
+    });
+    const review = { candidate: 0, subject: "Proposal", replyTo: "reply@partner.example.com" };
+    expect(
+      await imports.approve(
+        project,
+        first.value.id,
+        { ...review, replyTo: "operator@inbox.example.com" },
+        Scope.all,
+        reviewer,
+      ),
+    ).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(
+      await imports.approve(project, first.value.id, review, Scope.all, {
+        ...reviewer,
+        canReview: false,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    const approvals = await Promise.all([
+      imports.approve(project, first.value.id, review, Scope.all, reviewer),
+      imports.approve(project, first.value.id, review, Scope.all, reviewer),
+    ]);
+    const accepted = approvals[0];
+    expect(approvals[1]).toEqual(accepted);
+    if (!accepted?.ok || !accepted.value.threadId) throw new Error("approval failed");
+    const tickets = buildServices(env, () => {}).tickets;
+    expect(
+      await tickets.list({ query: "Imported private message" }, Scope.service(project), {
+        actorId: reviewer.id,
+        origin: "forwarded",
+        unread: "true",
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: { total: 1, items: [{ mail_origin: "forwarded", unread: 1 }] },
+    });
+    await db
+      .prepare("INSERT INTO external_mail_read_state VALUES(?,?,?,?)")
+      .bind(project, accepted.value.threadId, reviewer.id, new Date().toISOString())
+      .run();
+    expect(
+      await tickets.list({}, Scope.service(project), {
+        actorId: reviewer.id,
+        origin: "forwarded",
+        unread: "true",
+      }),
+    ).toMatchObject({ ok: true, value: { total: 0 } });
+    const publish = vi.fn(async (_project: string, _event: { body: string; kind: string }) => ({
+      status: "accepted",
+    }));
+    const settings = { ...env, NOTIFICATION_HUB: { publish } };
+    await dispatchExternalMailEvents(settings, registry);
+    await dispatchExternalMailEvents(settings, registry);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls.map(([, event]) => event.kind)).toEqual([
+      "mail.review_required",
+      "mail.imported",
+    ]);
+    expect(JSON.stringify(publish.mock.calls)).not.toContain("Imported private message");
+    expect(JSON.stringify(publish.mock.calls)).not.toContain("business@partner.example.com");
+    const repo = new SupportRepository(await registry.forProject(project));
+    expect(await repo.detail(accepted.value.threadId)).toMatchObject({
+      source: "internal",
+      requesterEmail: "reply@partner.example.com",
+      messages: [
+        {
+          direction: "inbound",
+          sender: "business@partner.example.com",
+          bodyText: "Imported private message",
+        },
+      ],
+    });
+    const objects = await env.PRIVATE_FILES.list({
+      prefix: `projects/${project}/support/mail-imports/${first.value.id}/`,
+    });
+    expect(objects.objects).toHaveLength(1);
+    const key = objects.objects[0]?.key;
+    if (!key) throw new Error("missing original");
+    const raw = await env.PRIVATE_FILES.get(key);
+    expect(await raw?.text()).not.toContain("Imported private message");
+    expect(await db.prepare("SELECT COUNT(*) n FROM p_prism_support_tickets").first("n")).toBe(0);
+    expect(
+      await db
+        .prepare("SELECT COUNT(*) n FROM p_orbit_support_messages WHERE direction='outbound'")
+        .first("n"),
+    ).toBe(0);
+  });
+
+  it("isolates incomplete authentication and expires discarded contents", async () => {
+    const { project, imports } = await setup();
+    expect(await imports.receive("orbit", forward, "unknown-operator", false)).toMatchObject({
+      ok: false,
+      error: { code: "NOT_FOUND" },
+    });
+    const received = await imports.receive("orbit", forward, reviewer.id, true);
+    if (!received.ok) throw new Error(received.error.code);
+    expect(received.value.state).toBe("quarantined");
+    expect(await imports.list(project, Scope.all, { ...reviewer, canQuarantine: false })).toEqual({
+      ok: true,
+      value: [],
+    });
+    expect(await imports.detail(project, received.value.id, Scope.all, reviewer)).toMatchObject({
+      ok: true,
+      value: { contentAvailable: false, candidates: [] },
+    });
+    expect(await imports.discard(project, received.value.id, Scope.all, reviewer)).toEqual({
+      ok: true,
+      value: null,
+    });
+    await imports.expire();
+    expect(
+      await db
+        .prepare("SELECT content_deleted_at FROM external_mail_imports WHERE id=?")
+        .bind(received.value.id)
+        .first("content_deleted_at"),
+    ).toBeTruthy();
+  });
+
+  it("keeps hand-entered notes outside the source message", async () => {
+    const { imports, project, registry } = await setup();
+    const input = {
+      idempotencyKey: crypto.randomUUID(),
+      from: "business@partner.example.com",
+      organization: "Example Partner",
+      subject: "Proposal",
+      bodyText: "Message",
+      note: "Private note",
+    };
+    const received = await imports.manual(project, input, Scope.all, reviewer);
+    expect(await imports.manual(project, input, Scope.all, reviewer)).toEqual(received);
+    if (!received.ok) throw new Error(received.error.code);
+    const accepted = await imports.approve(
+      project,
+      received.value.id,
+      {
+        candidate: 0,
+        subject: input.subject,
+        replyTo: input.from,
+      },
+      Scope.all,
+      reviewer,
+    );
+    if (!accepted.ok || !accepted.value.threadId) throw new Error("approval failed");
+    const repo = new SupportRepository(await registry.forProject(project));
+    const detail = await repo.detail(accepted.value.threadId);
+    expect(detail?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ direction: "inbound", bodyText: "Message" }),
+        expect.objectContaining({ direction: "internal_note", bodyText: "Private note" }),
+      ]),
+    );
+  });
+
+  it("previews, retries an immutable send once, and threads a provider-confirmed reply", async () => {
+    const { project, env } = await setup();
+    const resultId = crypto.randomUUID();
+    const providerId = "<external-outbound@example.com>";
+    let unavailable = true;
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      if (url.toString().endsWith("/emails") && unavailable)
+        return new Response(null, { status: 503 });
+      return Response.json({ id: resultId, message_id: providerId });
+    });
+    const sender = "contact@example.com";
+    const configured = {
+      ...env,
+      MAIL_API_KEY_ORBIT: "mock-only",
+      PROJECT_MAIL_PROVIDERS: {
+        [project]: {
+          apiKeyBinding: "MAIL_API_KEY_ORBIT",
+          supportEmail: sender,
+          lookupMessageIds: true,
+        },
+      },
+      EXTERNAL_MAIL_IDENTITIES: {
+        [project]: [
+          {
+            address: sender,
+            name: "Example Service",
+            signature: "Example team",
+            verified: true,
+          },
+        ],
+      },
+    };
+    const { registry } = buildServices(configured, () => {});
+    const outbound = new ExternalMailOutbound(configured, registry, fetcher);
+    const id = crypto.randomUUID();
+    const draft = {
+      id,
+      revision: 0,
+      from: sender,
+      to: ["business@partner.example.com"],
+      cc: ["partner@partner.example.com"],
+      bcc: ["blind@partner.example.com"],
+      subject: "Business proposal",
+      bodyText: "Hello",
+      attachments: [
+        { filename: "proposal.txt", contentType: "text/plain", content: btoa("Attachment") },
+      ],
+    };
+    expect(
+      await outbound.saveDraft(
+        project,
+        { ...draft, from: "other@example.com" },
+        Scope.all,
+        reviewer.id,
+      ),
+    ).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    expect(await outbound.saveDraft(project, draft, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: { revision: 1, preview: { to: draft.to, bcc: draft.bcc } },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    await outbound.send(project, id, 1, Scope.all, reviewer.id);
+    await outbound.drain();
+    expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ state: "failed", canRetry: true }],
+    });
+    unavailable = false;
+    await outbound.retry(project, id, Scope.all, reviewer.id);
+    await Promise.all([outbound.drain(), outbound.drain()]);
+    const called = fetcher.mock.calls.filter(([url]) => url.toString().endsWith("/emails"));
+    expect(called).toHaveLength(2);
+    expect(called[0]?.[1]?.body).toBe(called[1]?.[1]?.body);
+    const headers = called.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"));
+    expect(headers[0]).toBe(headers[1]);
+    expect(JSON.parse(String(called[1]?.[1]?.body))).toMatchObject({
+      to: draft.to,
+      cc: draft.cc,
+      bcc: draft.bcc,
+      attachments: draft.attachments.map(({ filename, content }) => ({ filename, content })),
+    });
+    expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ state: "sent", threadId: id }],
+    });
+    const view = await buildServices(configured, () => {}).support.detail(id);
+    expect(JSON.stringify(view)).not.toContain("blind@partner.example.com");
+    const receipt = {
+      eventId: "event-one",
+      type: "delivered",
+      transportId: resultId,
+      at: new Date().toISOString(),
+      messageId: providerId,
+      recipients: [...draft.to, ...draft.cc, ...draft.bcc],
+    };
+    expect(await outbound.recordEvent(project, receipt)).toEqual({ ok: true, value: null });
+    expect(await outbound.recordEvent(project, receipt)).toEqual({ ok: true, value: null });
+    expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ state: "delivered" }],
+    });
+    const services = buildServices(configured, () => {});
+    const inbound = await services.support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: draft.to[0],
+        to: sender,
+        messageId: "<answer@partner.example.com>",
+        inReplyTo: providerId,
+        subject: "Re: Business proposal",
+        bodyText: "A reply",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(inbound).toMatchObject({ ok: true, value: { threadId: id, newThread: false } });
+    const untrusted = await services.support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: "stranger@partner.example.com",
+        to: sender,
+        messageId: "<spoof@partner.example.com>",
+        inReplyTo: providerId,
+        subject: "Re: Business proposal",
+        bodyText: "Unrelated message",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(untrusted).toMatchObject({
+      ok: false,
+      error: { code: "CONFLICT", fields: { threading: "review" } },
+    });
+  });
+  it("expires closed external content and leaves an existing inquiry intact", async () => {
+    const { project, imports, registry, env } = await setup();
+    const created = await imports.manual(
+      project,
+      {
+        idempotencyKey: crypto.randomUUID(),
+        from: "sales@partner.example.com",
+        subject: "Retained external subject",
+        bodyText: "Retained external content",
+      },
+      Scope.all,
+      reviewer,
+    );
+    if (!created.ok) throw new Error(created.error.code);
+    const accepted = await imports.approve(
+      project,
+      created.value.id,
+      {
+        candidate: 0,
+        replyTo: "sales@partner.example.com",
+        subject: "Retained external subject",
+      },
+      Scope.all,
+      reviewer,
+    );
+    if (!accepted.ok || !accepted.value.threadId) throw new Error("approval failed");
+    const old = "2020-01-01T00:00:00.000Z";
+    const supportDb = await registry.forProject(project);
+    const support = new SupportRepository(supportDb);
+    const other = crypto.randomUUID();
+    await supportDb.batch([
+      support.insertThreadStatement({
+        id: other,
+        appId: project,
+        source: "web_form",
+        at: old,
+        subject: "Preserve legacy inquiry",
+        requesterEmail: "existing@example.com",
+      }),
+      support.insertMessageStatement({
+        id: crypto.randomUUID(),
+        threadId: other,
+        direction: "inbound",
+        at: old,
+        bodyText: "Original inquiry body",
+      }),
+      supportDb
+        .prepare(
+          "UPDATE tickets SET status='CLOSED',resolution='RESOLVED',closed_at=?,resolved_at=? WHERE id IN (?,?)",
+        )
+        .bind(old, old, other, accepted.value.threadId),
+    ]);
+    await expireExternalMailBodies(
+      { ...env, EXTERNAL_MAIL_RETENTION_DAYS: { [project]: 365 } },
+      registry,
+    );
+    expect(await support.detail(accepted.value.threadId)).toMatchObject({
+      subject: "（保存期間終了）",
+      messages: [{ bodyText: "（保存期間終了）" }],
+    });
+    expect(await support.detail(other)).toMatchObject({
+      subject: "Preserve legacy inquiry",
+      messages: [{ bodyText: "Original inquiry body" }],
     });
   });
 });
