@@ -14,7 +14,11 @@ import { ExternalMailImports } from "./domain/external-mail-imports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
 import { publishTicketNotice } from "./domain/notification-hub";
-import { NotificationService, type TicketCreatedRef } from "./domain/notification-service";
+import {
+  NotificationService,
+  type ReplyReceivedRef,
+  type TicketCreatedRef,
+} from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
 import { ReportService } from "./domain/report-service";
 import type { Scope } from "./domain/scope";
@@ -128,10 +132,22 @@ function buildLocalServices(
       },
     };
   };
+  const withHub = (ref: ReplyReceivedRef): ReplyReceivedRef => {
+    const config = features(ref.appId, ref.category === "report" ? "report" : "inquiry");
+    return {
+      ...ref,
+      hub:
+        config.enabled && env.NOTIFICATION_HUB
+          ? { fallbackTicketUrlTemplate: ticketUrlTemplate }
+          : undefined,
+    };
+  };
   const notify = Object.assign(
     (ref: TicketCreatedRef) => schedule(jobs.enqueueNotification(withChannels(ref))),
     {
       statements: (ref: TicketCreatedRef) => jobs.notificationStatements(withChannels(ref)),
+      reply: (ref: ReplyReceivedRef) => schedule(jobs.enqueueReply(withHub(ref))),
+      replyStatements: (ref: ReplyReceivedRef) => jobs.replyStatements(withHub(ref)),
     },
   );
 

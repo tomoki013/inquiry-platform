@@ -222,9 +222,23 @@ export class SupportService {
             channels: { email: false },
           }) ?? []),
         );
+      // A person writing again. A project with external mail has its own
+      // event for this; every other project tells the hub directly. An
+      // auto-reply (out of office) is not news to anybody.
+      const reply =
+        existingThreadId && serviceId && !this.externalMailEnabled?.(serviceId) && !input.automated
+          ? {
+              threadId,
+              messageId,
+              appId: serviceId,
+              category: existing?.report_id ? ("report" as const) : ("inquiry" as const),
+            }
+          : null;
       if (existingThreadId && serviceId && this.externalMailEnabled?.(serviceId))
         statements.push(mailEvent(this.db, serviceId, "reply_received", messageId, threadId));
+      if (reply) statements.push(...(this.notify?.replyStatements?.(reply) ?? []));
       await this.db.batch(statements);
+      if (reply) this.notify?.reply?.(reply);
       // The operator already receives the inbound email. Send only the
       // non-email channels configured for the project.
       if (!existingThreadId) {
