@@ -217,10 +217,13 @@ export class InboundJobs {
         await bucket.delete(item.key);
       }
     }
-    await this.env.DB.prepare(
-      "INSERT INTO platform_settings(key,value) VALUES('inbound_reconcile_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    )
-      .bind(page.truncated ? page.cursor : "")
-      .run();
+    // Written only when it moves: every tick would otherwise be a D1 write.
+    const next = page.truncated ? page.cursor : "";
+    if (next !== (cursor ?? ""))
+      await this.env.DB.prepare(
+        "INSERT INTO platform_settings(key,value) VALUES('inbound_reconcile_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+        .bind(next)
+        .run();
   }
 }
