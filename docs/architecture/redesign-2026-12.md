@@ -1,7 +1,27 @@
 # 再設計 2026-12: 受付基盤のコアと、プラグインとしての通知
 
-状態: 提案。調査基点は `main` の `05aae86`（2026-12-07）。実装・本番変更はまだ行っていない。
+状態: 一部実装（2026-12-07）。調査基点は `main` の `05aae86`。決まったことと実装の状況は「0. 決定と実装」にまとめた。1〜8 は提案時のまま残す。0 と食い違う箇所は 0 が優先する。
 [共通基盤の再設計案](platform-redesign.md)（問い合わせと通報の独立）と[保存先の再設計](storage-redesign.md)を前提にする。この文書はその先の構造を扱う。どの機能をコアに残し、何を外に出し、どの向きに依存させるかを決める。
+
+## 0. 決定と実装（2026-12-07）
+
+提案から次の点を簡単にした。新しい表と Queue を足さずに、すでにある経路を使う。
+
+| 提案 | 決定 |
+| --- | --- |
+| `platform_events` outbox と `INQUIRY_EVENTS` Queue | 作らない。Core の配送ジョブ `notification_hub` がすでに outbox として働く（ticket 作成と同じバッチで積み、再試行する）。その出口を通知基盤の `EventPublisher` サービスバインディング（props `publisher: support-core`）にするだけでよい |
+| `ProjectStatus` RPC | 作らない。既存の `InquiryOperations.countUntriagedInquiries()`（props `project`）を読み取り専用の入口として使う |
+| 通知基盤の単独 D1 | 実施。D1 `tomokichi-notification`、Worker 名は `tomokichi-notification` のまま（Telegram の Webhook URL は変わらない） |
+| Discord の Bot を 2 つ | 1 つにする。Product Request Hub（PRH）を廃止し、その Bot を通知基盤のプラグインへ移す（tomokichi-notification#5）。Zakkary 固有の `/ops` は zakkary-analytics が答える |
+| 運用者メール・Web Push の移設 | 今回は移さない。Core に残し、段階 3 で扱う |
+
+実装済み:
+
+- 段階 0（読み取りの削減）: #52、v0.21.3。保守タスクの休止は見送り（効果が小さい）。
+- 通知基盤の Discord プラグイン（配信先 `discord`、`DiscordMessages`、コマンド中継、設定の自動同期）: tomokichi-notification#5。
+- Core のコード変更は不要。切り替えは設定だけで済む（tomokichi-studio `deploy/notification/README.md`）。
+
+残り: 段階 3（Core から `notification-service`・`-discord`・`-gateway`・Push/VAPID・`tomokichi-notifications` 依存を消す）、段階 4・5。
 
 ## 1. 何が問題か
 
