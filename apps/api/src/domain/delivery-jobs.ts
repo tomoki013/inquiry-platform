@@ -11,7 +11,7 @@ import type { Scope } from "./scope";
 type NotificationIntent = {
   ticketId: string;
   category: string;
-  channels?: { email?: boolean; push?: boolean; discord?: boolean };
+  channels?: { email?: boolean };
   hub?: { fallbackTicketUrlTemplate: string };
 };
 
@@ -51,7 +51,9 @@ export function jobView(row: JobRow): OperatorDeliveryJob {
     updatedAt: row.updated_at,
   };
 }
-const NOTIFICATION_CHANNELS = ["email", "push", "discord"] as const;
+// Push and Discord jobs (`notification_push`, `notification_discord`) are no
+// longer made; the hub delivers to operators. Old rows stay readable.
+const NOTIFICATION_CHANNELS = ["email"] as const;
 const MAX_ATTEMPTS = 8;
 const LEASE_MS = 10 * 60_000;
 export class DeliveryJobs {
@@ -70,8 +72,8 @@ export class DeliveryJobs {
   }
   notificationStatements(ref: NotificationIntent): D1PreparedStatement[] {
     const at = new Date(this.clock()).toISOString();
-    const statements = NOTIFICATION_CHANNELS.filter((channel) =>
-      channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false,
+    const statements = NOTIFICATION_CHANNELS.filter(
+      (channel) => ref.channels?.[channel] !== false,
     ).map((channel) =>
       this.db
         .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
@@ -114,10 +116,7 @@ export class DeliveryJobs {
     const statements = this.notificationStatements(ref);
     if (statements.length) await this.db.batch(statements);
     for (const channel of NOTIFICATION_CHANNELS)
-      if (
-        channel === "discord" ? ref.channels?.discord === true : ref.channels?.[channel] !== false
-      )
-        await this.run(`notify-${channel}-${ref.ticketId}`);
+      if (ref.channels?.[channel] !== false) await this.run(`notify-${channel}-${ref.ticketId}`);
     if (ref.hub) await this.run(`notify-hub-${ref.ticketId}`);
   }
   async run(id: string): Promise<boolean> {

@@ -12,7 +12,8 @@ const common = {
   receiptSignature: z.boolean().optional(),
   replySignature: z.boolean().optional(),
   notifyEmail: z.boolean().default(false),
-  notifyPush: z.boolean().default(false),
+  /** Ignored: Web Push was removed. Still accepted so existing deployment config parses. */
+  notifyPush: z.boolean().optional(),
   sla: z.boolean().default(false),
   assignment: z.boolean().default(false),
   classification: z.boolean().default(false),
@@ -50,7 +51,6 @@ const legacy = domain.parse({
   templates: true,
   signature: true,
   notifyEmail: true,
-  notifyPush: true,
   sla: true,
   assignment: true,
   classification: true,

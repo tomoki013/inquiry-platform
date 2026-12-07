@@ -464,7 +464,7 @@ describe("inquiry reply subject editing", () => {
   });
 });
 
-describe("API-only gateway and push", () => {
+describe("API-only gateway and notifications", () => {
   const local = (overrides: Partial<AdminWebEnv> = {}) =>
     env({ ENVIRONMENT: "local", DEV_ADMIN_EMAIL: "dev@example.com", ...overrides });
 
@@ -493,57 +493,48 @@ describe("API-only gateway and push", () => {
     expect(body.data.profile).toEqual(profile);
   });
 
-  it("registers a subscription under the signed-in operator, with the request's user agent", async () => {
-    const registerPushSubscription = vi.fn().mockResolvedValue({ ok: true, value: { id: "d1" } });
+  it("saves the operator's mail setting under the signed-in operator", async () => {
+    const saveNotificationSettings = vi
+      .fn()
+      .mockResolvedValue({ ok: true, value: { emailEnabled: false } });
     const response = await createApp().fetch(
-      new Request("https://admin.example.com/api/notifications/push/subscriptions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Origin: "http://localhost:4330",
-          "User-Agent": "TestBrowser/1.0",
-        },
-        body: JSON.stringify({
-          endpoint: "https://push.example/x",
-          keys: { p256dh: "k", auth: "a" },
-          // A body claiming a different device or operator changes nothing.
-          userAgent: "Forged/9.9",
-          adminUserId: "somebody-else",
-        }),
+      new Request("https://admin.example.com/api/notifications/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Origin: "http://localhost:4330" },
+        body: JSON.stringify({ emailEnabled: false }),
       }),
-      local({ ADMIN_CORE: { registerPushSubscription } as never }),
+      local({ ADMIN_CORE: { saveNotificationSettings } as never }),
       ctx,
     );
     expect(response.status).toBe(200);
-    const [input, actor] = registerPushSubscription.mock.calls[0] as [
-      Record<string, unknown>,
-      unknown,
-    ];
-    expect(input.userAgent).toBe("TestBrowser/1.0");
-    expect(actor).toEqual({ type: "admin", id: "local:dev@example.com" });
+    expect(saveNotificationSettings).toHaveBeenCalledWith(
+      { emailEnabled: false },
+      { type: "admin", id: "local:dev@example.com" },
+    );
   });
 
-  it("refuses a cross-site subscription registration before Admin Core hears of it", async () => {
-    const registerPushSubscription = vi.fn();
+  it("refuses a cross-site settings change before Admin Core hears of it", async () => {
+    const saveNotificationSettings = vi.fn();
     const response = await createApp().fetch(
-      new Request("https://admin.example.com/api/notifications/push/subscriptions", {
-        method: "POST",
+      new Request("https://admin.example.com/api/notifications/settings", {
+        method: "PUT",
         headers: { "Content-Type": "application/json", Origin: "https://evil.example.com" },
-        body: JSON.stringify({ endpoint: "https://push.example/x", keys: {} }),
+        body: JSON.stringify({ emailEnabled: false }),
       }),
-      local({ ADMIN_CORE: { registerPushSubscription } as never }),
+      local({ ADMIN_CORE: { saveNotificationSettings } as never }),
       ctx,
     );
     expect(response.status).toBe(403);
-    expect(registerPushSubscription).not.toHaveBeenCalled();
+    expect(saveNotificationSettings).not.toHaveBeenCalled();
   });
 
-  it("refuses unauthenticated push and settings calls", async () => {
+  it("refuses unauthenticated notification calls", async () => {
     for (const request of [
       get("/api/notifications"),
-      new Request("https://admin.example.com/api/notifications/push/subscriptions/d1", {
-        method: "DELETE",
-        headers: { Origin: "https://admin.example.com" },
+      new Request("https://admin.example.com/api/notifications/settings", {
+        method: "PUT",
+        headers: { Origin: "https://admin.example.com", "Content-Type": "application/json" },
+        body: "{}",
       }),
     ]) {
       const response = await createApp().fetch(
@@ -553,23 +544,6 @@ describe("API-only gateway and push", () => {
       );
       expect(response.status).toBe(401);
     }
-  });
-
-  it("removes a device by id under the operator's identity", async () => {
-    const revokePushSubscription = vi.fn().mockResolvedValue({ ok: true, value: null });
-    const response = await createApp().fetch(
-      new Request("https://admin.example.com/api/notifications/push/subscriptions/d1", {
-        method: "DELETE",
-        headers: { Origin: "http://localhost:4330" },
-      }),
-      local({ ADMIN_CORE: { revokePushSubscription } as never }),
-      ctx,
-    );
-    expect(response.status).toBe(200);
-    expect(revokePushSubscription).toHaveBeenCalledWith(
-      { id: "d1" },
-      { type: "admin", id: "local:dev@example.com" },
-    );
   });
 });
 

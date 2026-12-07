@@ -12,7 +12,7 @@
 | API gateway | `apps/admin`（Access JWT 再検証、`permissionFor`、CSRF、`/api/*`、UI なし） | Core に `AdminCore` で bind |
 | 受信メール | `apps/mail-ingress`（Email Worker、転送 → 解析 → `ingestInboundEmail`） | 1 Worker が全 Project の受信アドレスを `APP_MAIL_ROUTES` で振り分け |
 | 契約 | `packages/core`（zod・型・API descriptor・認可表）、`packages/sdk`（依存ゼロ、tag 固定） | OpenAPI は無い。`GET /api` が descriptor を返す |
-| 通知 | `packages/notification`（Resend / Web Push） | 番号だけの通知（規則 4） |
+| 通知 | `packages/notification`（Resend）。Telegram・Discord は通知基盤 | 番号だけの通知（規則 4） |
 | 非同期 | cron `*/5`、`ctx.waitUntil` | Queue は無い。outbox 表も無い |
 | 管理 UI | 基盤には無い。Project 自身の管理画面が `ProjectOperator` 経由で自 Project を扱う | 横断 UI は存在しない |
 

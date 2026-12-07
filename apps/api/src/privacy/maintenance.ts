@@ -47,29 +47,6 @@ export async function migratePrivateStorage(
       )
       .run();
   if (settings.length) return { rows: settings.length, files: 0, done: false };
-  const pushes = (
-    await env.DB.prepare(
-      "SELECT * FROM push_subscriptions WHERE endpoint_hash IS NULL OR endpoint NOT LIKE 'private:v1:%' OR p256dh NOT LIKE 'private:v1:%' OR auth NOT LIKE 'private:v1:%' OR (device_name IS NOT NULL AND device_name<>'' AND device_name NOT LIKE 'private:v1:%') OR (user_agent IS NOT NULL AND user_agent<>'' AND user_agent NOT LIKE 'private:v1:%') LIMIT 20",
-    ).all<Record<string, string | null>>()
-  ).results;
-  for (const row of pushes) {
-    const fields = ["endpoint", "p256dh", "auth", "device_name", "user_agent"];
-    const values = await Promise.all(
-      fields.map(async (col) =>
-        row[col]
-          ? row[col]!.startsWith("private:v1:")
-            ? row[col]
-            : cipher.seal(row[col]!, "platform")
-          : row[col],
-      ),
-    );
-    await env.DB.prepare(
-      "UPDATE push_subscriptions SET endpoint=?,p256dh=?,auth=?,device_name=?,user_agent=?,endpoint_hash=? WHERE id=? AND endpoint IS ?",
-    )
-      .bind(...values, await cipher.index(await cipher.open(row.endpoint!)), row.id, row.endpoint)
-      .run();
-  }
-  if (pushes.length) return { rows: pushes.length, files: 0, done: false };
   const names = tableNames(project.table_prefix);
   for (const legacy of [false, true])
     for (const [logical, fields] of Object.entries(columns) as [StorageTable, string[]][]) {
@@ -182,9 +159,6 @@ export async function migratePrivateStorage(
   }
   for (const action of ["INSERT", "UPDATE"])
     await env.DB.batch([
-      env.DB.prepare(
-        `CREATE TRIGGER IF NOT EXISTS push_private_${action.toLowerCase()} BEFORE ${action} ON push_subscriptions WHEN NEW.endpoint_hash IS NULL OR NEW.endpoint_hash NOT LIKE 'h1:%' OR NEW.endpoint NOT LIKE 'private:v1:%' OR NEW.p256dh NOT LIKE 'private:v1:%' OR NEW.auth NOT LIKE 'private:v1:%' OR (NEW.device_name IS NOT NULL AND NEW.device_name<>'' AND NEW.device_name NOT LIKE 'private:v1:%') OR (NEW.user_agent IS NOT NULL AND NEW.user_agent<>'' AND NEW.user_agent NOT LIKE 'private:v1:%') BEGIN SELECT RAISE(ABORT,'PrivateCiphertextRequired'); END`,
-      ),
       env.DB.prepare(
         `CREATE TRIGGER IF NOT EXISTS notification_private_${action.toLowerCase()} BEFORE ${action} ON app_mail_settings WHEN NEW.notification_email IS NOT NULL AND NEW.notification_email<>'' AND NEW.notification_email NOT LIKE 'private:v1:%' BEGIN SELECT RAISE(ABORT,'PrivateCiphertextRequired'); END`,
       ),
