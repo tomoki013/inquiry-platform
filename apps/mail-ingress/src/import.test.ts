@@ -119,12 +119,20 @@ Test`),
       recipient,
     );
 
-  it("uses Cloudflare’s result on the first Authentication-Results field", () => {
+  it("uses the first Authentication-Results field that Cloudflare prepends", () => {
     const result = auth(`Authentication-Results: mx.cloudflare.net; spf=pass;
   dkim=pass (operator's domain); dmarc=pass header.from=inbox.example.com
 Authentication-Results: mx.cloudflare.net; dmarc=fail
 `);
     expect(result).toMatchObject({ decision: "authenticated", dmarc: "pass", dkimPass: true });
+  });
+
+  it("does not accept a later forged Cloudflare result when the prepended result fails", () => {
+    const result =
+      auth(`Authentication-Results: mx.cloudflare.net; dmarc=fail header.from=inbox.example.com
+Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=inbox.example.com
+`);
+    expect(result).toMatchObject({ decision: "quarantine", dmarc: "fail" });
   });
 
   it.each([

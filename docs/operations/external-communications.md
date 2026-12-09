@@ -15,7 +15,7 @@
 
 ## 運営側から新規に連絡する
 
-会話一覧の「新規メール」から対象サービスと送信元を選ぶ。To、必要に応じて Cc・Bcc、Reply-To、件名、本文、添付、署名を入力する。下書きに保存し、最新リビジョンのプレビューを確認して送信する。送信履歴に表示された宛先と受付状態を確認する。送信失敗時は履歴の「再試行」を使う。受付結果を照合中の場合は、配信履歴が判明するまで同じ内容の新規メールを作り直さず、障害対応手順に進む。
+会話一覧の「新規メール」から対象サービスと送信元を選ぶ。To、必要に応じて Cc・Bcc、Reply-To、件名、本文、添付、署名を入力する。Reply-To を指定しない場合は Project の `supportEmail` を使い、相手の返信が基盤へ戻るようにする。下書きに保存し、最新リビジョンのプレビューで実際の Reply-To と全宛先を確認して送信する。送信履歴に表示された宛先と受付状態を確認する。送信失敗時は履歴の「再試行」を使う。受付結果を照合中の場合は、配信履歴が判明するまで同じ内容の新規メールを作り直さず、障害対応手順に進む。
 
 ## メール設定とサービス追加
 
@@ -31,15 +31,26 @@
 | --- | --- | --- |
 | Core | `EXTERNAL_MAIL_OPERATORS` | Project ID ごとに許可された Access subject ID の配列 |
 | Core | `EXTERNAL_MAIL_IDENTITIES` | Project ID ごとに送信元の `address`、`name`、任意の `replyTo`、`signature`、`verified: true`。Resend で検証し、Project の `PROJECT_MAIL_PROVIDERS` でも許可したアドレスだけを登録する |
+| Core | `PROJECT_MAIL_PROVIDERS` | Project ID ごとに送信キーと `senderAddresses` の完全一致許可リストを設定する。`senderDomains` は本人確認に使わない |
 | Core | `EXTERNAL_MAIL_RETENTION_DAYS` | Project ID ごとに終了した対外会話の保持日数。承認済みの値を明示する。通常の問い合わせには適用しない |
 | Core | `EXTERNAL_MAIL_REVIEW_URLS` | Project ID ごとの取り込み確認画面の HTTPS URL。任意。通知には既存の共有通知基盤を使用する |
-| Gateway | `EXTERNAL_MAIL_CONSOLES` | 既存管理画面の Origin をキーに `{ audience, projectId }` を指定する。別 audience の JWT は設定済み Origin と Project の対外メール API に限って使用できる |
+| Gateway | `EXTERNAL_MAIL_CONSOLES` | 既存管理画面の Origin をキーに `{ audience, projectId }` を指定する。`projectId` は外部メールAPIのURLに含める不変Project ID。別 audience のJWTは設定済みOriginと一致するProject IDの対外メールAPIに限って使用できる |
 | 受信 Worker | `MAIL_IMPORT_ROUTES` | Secret に `[{ address, projectSlug, operatorEmail, operatorId }]` を設定する。宛先は `import-` と 32〜64 桁のランダムな16進数から作る |
 | 受信 Worker | `MAIL_IMPORT_TRUST_CLOUDFLARE_MX` | Cloudflare が受信 MX であり、ステージングの実メッセージで先頭認証結果を確認した場合に `"true"`。それまでは設定済み操作者の転送を隔離する |
 | 既存管理画面 | Gateway binding | 初回導入先の場合は build 時に `EXTERNAL_MAIL_GATEWAY_WORKER` を設定し、`/api/external-mail/*` を Gateway に中継する |
 | 導入側 API | 署名済み Resend webhook | 新しい送信に付く `external_mail_send` タグを識別し、`Intake` の `/internal/projects/<slug>/mail-delivery-events` に結果を送る |
 
 共有通知基盤の設定は [Support 通知](notifications.md#shared-notification-hub) を参照。通常の新着には既存の受付通知、取り込み・確認・返信・失敗・バウンスには対外メールのイベントを送る。
+
+## 運営者がCCに受付アドレスを含めたメール
+
+運営者が外部のメールサービスから送信するときに、この Project の受付アドレスを CC に入れると、受信メール基盤が送信履歴として同じチケット管理に取り込む。新しい会話は `運営発信` 分類・`先方返信待ち` 状態で作成し、通常問い合わせの一覧、受付件数、SLA 集計から除外する。取り込み時に受付通知や自動返信は送らない。宛先への返信は管理画面の「対外メール」→「会話」→「メールで返信」から開始できる。
+
+送信者は Project の `PROJECT_MAIL_PROVIDERS[projectId].senderAddresses` に完全一致で登録し、同じメールアドレスを `EXTERNAL_MAIL_OPERATORS[projectId]` で有効にする。取り込み側は Cloudflare が付けた先頭の `Authentication-Results` とDMARC passを確認する。From の一致だけでは運営者と判定しない。認証できないメールや自動応答は隔離し、受付・自動返信には流さない。`senderDomains` は運営者本人の認証には使わず、既存の自己送信メール判定と返信先から自社アドレスを除外する処理に使う。
+
+管理画面からの返信は送信時に安定した `Message-ID` を付けて保存し、親メールが選ばれていない場合も同じ会話の最新 `Message-ID` / `References` を引き継ぐ。既定の Reply-To は Project の `supportEmail` なので、相手の返信が個人アドレスだけに向かわない。相手からの返信は `Message-ID`、`In-Reply-To`、`References`、明示された受付番号と Project 内の参加者で照合し、同じチケットへ追加する。似た件名だけでは結合しない。返信通知は既存の通知基盤へ送り、自動受付メールは送らない。相手が受付アドレスを外して返信したメールは届かないため、既存の「メール取り込み」から `.eml` を手動登録できる。
+
+To / Cc は既存の暗号化済み宛先欄に保存するため、Project のストレージテーブル移行は不要。取り込み済みの古い履歴は To / Cc の区別を復元できないものがあり、その場合は全宛先を To として表示する。
 
 未確認・隔離の原本は、それぞれ最大30日・7日で自動削除される。終了した会話の本文・添付・送信原本の期限は Core に設定する。Resend の再試行は初回試行から23時間以内に限る。受付が確認できない送信は、期限を越えると管理画面から再試行できなくなる。
 

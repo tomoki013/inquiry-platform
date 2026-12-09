@@ -13,6 +13,9 @@ export interface ParsedInboundEmail {
   from: string;
   fromName?: string;
   to?: string;
+  toAddresses: string[];
+  ccAddresses: string[];
+  sentAt?: string;
   /** Every address in To and Cc, lower-cased, once each — who a reply-all
    * answers besides the sender. */
   recipients: string[];
@@ -50,6 +53,11 @@ export async function parseInboundEmail(
     // would write in a greeting. Never derived from the address.
     fromName: cleanName(parsed.from?.name),
     to: parsed.to?.[0]?.address,
+    toAddresses: addresses(parsed.to ?? []),
+    ccAddresses: addresses(parsed.cc ?? []),
+    ...(parsed.date && Number.isFinite(Date.parse(parsed.date))
+      ? { sentAt: new Date(parsed.date).toISOString() }
+      : {}),
     recipients: addresses([...(parsed.to ?? []), ...(parsed.cc ?? [])]),
     subject: (parsed.subject ?? "").slice(0, 500),
     bodyText: normalise(text),

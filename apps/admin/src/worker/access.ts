@@ -91,11 +91,13 @@ function cookie(request: Request, name: string): string | undefined {
 
 export function externalMailConsole(request: Request, env: AdminWebEnv) {
   const url = new URL(request.url);
-  const project = /^\/api\/external-mail\/([a-z0-9-]{1,64})\//.exec(url.pathname)?.[1];
+  const projectId = /^\/api\/external-mail\/([a-z0-9-]{1,64})\//.exec(url.pathname)?.[1];
   const consoles = env.EXTERNAL_MAIL_CONSOLES;
-  if (!project || !consoles || !Object.hasOwn(consoles, url.origin)) return undefined;
+  if (!projectId || !consoles || !Object.hasOwn(consoles, url.origin)) return undefined;
   const console = consoles[url.origin];
-  return console?.projectId === project && typeof console.audience === "string" && console.audience
+  return console?.projectId === projectId &&
+    typeof console.audience === "string" &&
+    console.audience
     ? console
     : undefined;
 }

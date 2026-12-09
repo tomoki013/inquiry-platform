@@ -1,3 +1,4 @@
+import { decodeMailRecipientHeaders } from "@inquiry-platform/core";
 import { describe, expect, it } from "vitest";
 import { admin, appActor, expectOk, FakeMailProvider, harness, seedApp } from "./harness";
 
@@ -373,7 +374,11 @@ describe("an operator's own To, Cc and subject (overrides)", () => {
       .prepare("SELECT recipient FROM support_messages WHERE thread_id=? AND direction='outbound'")
       .bind(threadId)
       .first<{ recipient: string }>();
-    expect(message?.recipient).toBe("Taro@corp.example, hanako@corp.example, kaito@corp.example");
+    expect(decodeMailRecipientHeaders(message?.recipient)).toEqual({
+      recipient: "Taro@corp.example, hanako@corp.example, kaito@corp.example",
+      to: ["Taro@corp.example", "hanako@corp.example"],
+      cc: ["kaito@corp.example"],
+    });
     const audit = await h.db
       .prepare("SELECT metadata_json AS metadata FROM audit_logs WHERE action='support.reply_sent'")
       .first<{ metadata: string }>();

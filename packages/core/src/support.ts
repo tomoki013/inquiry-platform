@@ -96,6 +96,8 @@ export const ingestInboundEmailInputSchema = z.object({
   receivedAt: z.iso.datetime().optional(),
   /** Every To and Cc address of the mail; a reply-all answers them too. */
   recipients: z.array(z.string().max(320)).max(50).default([]),
+  toAddresses: z.array(z.email().max(254)).max(50).default([]),
+  ccAddresses: z.array(z.email().max(254)).max(50).default([]),
   /** Machine-sent (auto-reply, bounce, list). Stored, never auto-answered. */
   automated: z.boolean().default(false),
 });
@@ -156,9 +158,53 @@ export interface SupportMessage {
   direction: SupportDirection;
   sender?: string;
   recipient?: string;
+  to?: string[];
+  cc?: string[];
   bodyText: string;
   createdAt: string;
   attachments: SupportAttachmentMeta[];
+}
+
+const mailRecipientsPrefix = "mail-recipients:v1:";
+
+export function encodeMailRecipientHeaders(
+  recipient: string | null | undefined,
+  to?: readonly string[],
+  cc?: readonly string[],
+): string | null {
+  if (!to?.length && !cc?.length) return recipient ?? null;
+  return `${mailRecipientsPrefix}${JSON.stringify({ to: to ?? [], cc: cc ?? [] })}`;
+}
+
+export function decodeMailRecipientHeaders(value: string | null | undefined): {
+  recipient: string | null;
+  to?: string[];
+  cc?: string[];
+} {
+  if (!value?.startsWith(mailRecipientsPrefix)) return { recipient: value ?? null };
+  try {
+    const parsed: unknown = JSON.parse(value.slice(mailRecipientsPrefix.length));
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Array.isArray(Reflect.get(parsed, "to")) ||
+      !Array.isArray(Reflect.get(parsed, "cc")) ||
+      !Reflect.get(parsed, "to").every((address: unknown) => typeof address === "string") ||
+      !Reflect.get(parsed, "cc").every((address: unknown) => typeof address === "string")
+    )
+      return { recipient: value };
+    const to = Reflect.get(parsed, "to") as string[];
+    const cc = Reflect.get(parsed, "cc") as string[];
+    return { recipient: [...to, ...cc].join(", "), to, cc };
+  } catch {
+    return { recipient: value };
+  }
+}
+
+export function mailRecipientAddresses(value: string | null | undefined): string[] {
+  const decoded = decodeMailRecipientHeaders(value);
+  if (decoded.to || decoded.cc) return [...(decoded.to ?? []), ...(decoded.cc ?? [])];
+  return (decoded.recipient ?? "").split(",").filter(Boolean);
 }
 
 export interface SupportAttachmentMeta {

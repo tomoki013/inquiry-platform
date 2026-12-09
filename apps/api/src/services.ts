@@ -1,4 +1,5 @@
 import { fail, parseBranding } from "@inquiry-platform/core";
+import type { ParsedInboundEmail } from "@inquiry-platform/mail-parser";
 import type { MailProvider } from "@inquiry-platform/notification/mail";
 import { ResendMailProvider, UnconfiguredMailProvider } from "@inquiry-platform/notification/mail";
 import { AppRepository } from "./db/apps";
@@ -10,6 +11,7 @@ import { TemplateRepository } from "./db/templates";
 import { AppService } from "./domain/app-service";
 import { DashboardService } from "./domain/dashboard-service";
 import { DeliveryError, DeliveryJobs } from "./domain/delivery-jobs";
+import type { DirectOperatorMailResult } from "./domain/external-mail-imports";
 import { ExternalMailImports } from "./domain/external-mail-imports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
@@ -45,6 +47,12 @@ function buildLocalServices(
   schedule: (work: Promise<unknown>) => void,
   registry?: ProjectRegistry,
   reviewMail?: (projectSlug: string, bytes: Uint8Array) => Promise<boolean>,
+  directOperatorMail?: (
+    projectSlug: string,
+    bytes: Uint8Array,
+    parsed: ParsedInboundEmail,
+    envelopeTo: string,
+  ) => Promise<DirectOperatorMailResult | undefined>,
 ) {
   const branding = parseBranding(env.BRANDING);
   const features = projectFeatures(env.PROJECT_FEATURES);
@@ -196,6 +204,7 @@ function buildLocalServices(
       : undefined,
     features,
     reviewMail,
+    directOperatorMail,
   );
 
   replyService = new ReplyService(env.DB, support, supportService, templates, apps, audit, mail, {
@@ -257,10 +266,26 @@ export function buildServices(
   const db = privateDatabase(aggregateDatabase(registry, scope), cipher, "platform", false);
   const reviewMail = async (projectSlug: string, bytes: Uint8Array) => {
     if (bindings.EXTERNAL_MAIL_OPERATORS === undefined) return false;
-    const imports = new ExternalMailImports(bindings, registry);
+    const imports = new ExternalMailImports({ ...bindings, DB: env.DB }, registry);
     return (await imports.reviewDirectMail(projectSlug, bytes)).ok;
   };
-  const base = buildLocalServices({ ...env, DB: db }, schedule, registry, reviewMail);
+  const directOperatorMail = async (
+    projectSlug: string,
+    bytes: Uint8Array,
+    parsed: ParsedInboundEmail,
+    envelopeTo: string,
+  ) => {
+    if (bindings.EXTERNAL_MAIL_OPERATORS === undefined) return;
+    const imports = new ExternalMailImports({ ...bindings, DB: env.DB }, registry);
+    return imports.ingestDirectOperatorCopy(projectSlug, bytes, parsed, envelopeTo);
+  };
+  const base = buildLocalServices(
+    { ...env, DB: db },
+    schedule,
+    registry,
+    reviewMail,
+    directOperatorMail,
+  );
   const tickets = new TicketService(db, base.moderation, base.features);
   const missing = () => fail("NOT_FOUND", "対象が見つかりません。");
   type Selector = (...args: unknown[]) => Promise<D1Database | null>;

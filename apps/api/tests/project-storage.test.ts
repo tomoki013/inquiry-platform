@@ -1,4 +1,5 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { parseInboundEmail } from "@inquiry-platform/mail-parser";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SupportRepository } from "../src/db/support";
 import { dispatchExternalMailEvents } from "../src/domain/external-mail-events";
@@ -730,6 +731,240 @@ describe("external mail import review", () => {
     return { project, other, env, registry, imports: new ExternalMailImports(env, registry) };
   }
 
+  function operatorCopy(
+    messageId: string,
+    authentication = "dmarc=pass header.from=staff.orbit.example.com",
+    options: { to?: string; inReplyTo?: string } = {},
+  ) {
+    return new TextEncoder().encode(
+      [
+        `Authentication-Results: mx.cloudflare.net; spf=pass smtp.mailfrom=staff.orbit.example.com; dkim=pass header.d=staff.orbit.example.com; ${authentication}`,
+        "From: Operator <operator@staff.orbit.example.com>",
+        `To: ${options.to ?? "partner@business.example.net"}`,
+        "Cc: contact@orbit.example.com, operator@staff.orbit.example.com",
+        "Date: Wed, 9 Dec 2026 10:00:00 +0900",
+        `Message-ID: <${messageId}@staff.orbit.example.com>`,
+        ...(options.inReplyTo ? [`In-Reply-To: ${options.inReplyTo}`] : []),
+        ...(options.inReplyTo ? [`References: ${options.inReplyTo}`] : []),
+        "Subject: Partnership proposal",
+        "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "A proposal for partnership.",
+      ].join("\r\n"),
+    );
+  }
+
+  function parseRaw(bytes: Uint8Array) {
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    return parseInboundEmail(buffer);
+  }
+
+  function withOperatorMail(env: typeof testEnv & Record<string, unknown>, project: string) {
+    return {
+      ...env,
+      MAIL_API_KEY_ORBIT: "test-provider-key",
+      PROJECT_MAIL_PROVIDERS: {
+        [project]: {
+          apiKeyBinding: "MAIL_API_KEY_ORBIT",
+          supportEmail: "contact@orbit.example.com",
+          senderAddresses: ["operator@staff.orbit.example.com"],
+          senderDomains: ["staff.orbit.example.com"],
+        },
+      },
+    };
+  }
+
+  async function ensureOutboundCategory() {
+    await db
+      .prepare(
+        "INSERT OR IGNORE INTO ticket_categories(id,type,name,slug,is_active) VALUES('external-outbound','INQUIRY','運営発信','external-outbound',1)",
+      )
+      .run();
+  }
+
+  it("files authenticated operator CC copies once and routes partner replies without receipts", async () => {
+    const { project, env, registry } = await setup();
+    await ensureOutboundCategory();
+    const configured = withOperatorMail(env, project);
+    const imports = new ExternalMailImports(configured, registry);
+    const services = buildServices(configured, () => {});
+    const bytes = operatorCopy("operator-copy");
+    const parsed = await parseRaw(bytes);
+    const originalMessageId = parsed.messageId;
+    if (!originalMessageId) throw new Error("operator copy has no Message-ID");
+    const filed = await imports.ingestDirectOperatorCopy(
+      "orbit",
+      bytes,
+      parsed,
+      "contact@orbit.example.com",
+    );
+    expect(filed?.kind).toBe("stored");
+    if (filed?.kind !== "stored") throw new Error("operator copy was not filed");
+    expect(filed.value).toMatchObject({ duplicate: false, newThread: true });
+    expect(
+      await imports.ingestDirectOperatorCopy("orbit", bytes, parsed, "contact@orbit.example.com"),
+    ).toMatchObject({ kind: "stored", value: { duplicate: true, threadId: filed.value.threadId } });
+
+    const projectDb = await registry.forProject(project);
+    const repo = new SupportRepository(projectDb);
+    expect(await repo.detail(filed.value.threadId)).toMatchObject({
+      source: "internal",
+      requesterEmail: "partner@business.example.net",
+      status: "pending_user",
+      messages: [
+        {
+          direction: "outbound",
+          sender: "operator@staff.orbit.example.com",
+          to: ["partner@business.example.net"],
+          cc: ["contact@orbit.example.com", "operator@staff.orbit.example.com"],
+          bodyText: "A proposal for partnership.",
+        },
+      ],
+    });
+    expect(
+      await projectDb
+        .prepare("SELECT category_id,status FROM tickets WHERE id=?")
+        .bind(filed.value.threadId)
+        .first(),
+    ).toEqual({ category_id: "external-outbound", status: "WAITING_CUSTOMER" });
+    expect(await services.tickets.list({}, Scope.service(project))).toMatchObject({
+      ok: true,
+      value: { total: 0, items: [] },
+    });
+    expect(await services.tickets.row(filed.value.threadId)).toMatchObject({ sla_state: "OK" });
+    expect(await services.tickets.dashboard(Scope.service(project))).toMatchObject({
+      ok: true,
+      value: { open: 0, unacknowledged: 0, slaRisk: 0, waitingCustomer: 0 },
+    });
+    const apps = await services.apps.list({ includeArchived: false });
+    if (!apps.ok) throw new Error(apps.error.message);
+    expect(apps.value.find((item) => item.id === project)?.openSupport).toBe(0);
+    expect(await repo.countOpen(Scope.service(project))).toBe(0);
+    expect(await repo.countAll(Scope.service(project))).toBe(0);
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) n FROM external_mail_events WHERE project_id=?")
+        .bind(project)
+        .first("n"),
+    ).toBe(0);
+
+    const reply = await services.support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: "partner@business.example.net",
+        to: "contact@orbit.example.com",
+        recipients: ["contact@orbit.example.com", "operator@staff.orbit.example.com"],
+        toAddresses: ["contact@orbit.example.com"],
+        ccAddresses: ["operator@staff.orbit.example.com"],
+        messageId: "<partner-reply@business.example.net>",
+        inReplyTo: originalMessageId,
+        references: [originalMessageId],
+        subject: "Re: Partnership proposal",
+        bodyText: "We would like to discuss this.",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(reply).toMatchObject({
+      ok: true,
+      value: { threadId: filed.value.threadId, newThread: false },
+    });
+    expect(
+      await env.DB.prepare("SELECT kind FROM external_mail_events WHERE project_id=?")
+        .bind(project)
+        .all(),
+    ).toMatchObject({ results: [{ kind: "reply_received" }] });
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) n FROM delivery_jobs WHERE kind LIKE 'notification_%'",
+      ).first("n"),
+    ).toBe(0);
+    expect(
+      await projectDb
+        .prepare("SELECT status FROM tickets WHERE id=?")
+        .bind(filed.value.threadId)
+        .first("status"),
+    ).toBe("IN_PROGRESS");
+    expect(await repo.detail(filed.value.threadId)).toMatchObject({
+      messages: [
+        {
+          direction: "outbound",
+          to: ["partner@business.example.net"],
+          cc: ["contact@orbit.example.com", "operator@staff.orbit.example.com"],
+        },
+        {
+          direction: "inbound",
+          to: ["contact@orbit.example.com"],
+          cc: ["operator@staff.orbit.example.com"],
+        },
+      ],
+    });
+  });
+
+  it("quarantines unauthenticated operator-looking copies and does not join on similar subjects", async () => {
+    const { project, env, registry } = await setup();
+    await ensureOutboundCategory();
+    const configured = withOperatorMail(env, project);
+    const verifiedImports = new ExternalMailImports(configured, registry);
+    const forged = operatorCopy("forged-copy", "dmarc=pass header.from=attacker.example.net");
+    const forgedParsed = await parseRaw(forged);
+    expect(
+      await verifiedImports.ingestDirectOperatorCopy(
+        "orbit",
+        forged,
+        forgedParsed,
+        "contact@orbit.example.com",
+      ),
+    ).toEqual({ kind: "held" });
+    expect(
+      await env.DB.prepare("SELECT state,source FROM external_mail_imports WHERE project_id=?")
+        .bind(project)
+        .first(),
+    ).toEqual({ state: "quarantined", source: "direct" });
+    const projectDb = await registry.forProject(project);
+    expect(await projectDb.prepare("SELECT COUNT(*) n FROM tickets").first("n")).toBe(0);
+
+    const first = operatorCopy("first-conversation");
+    const second = operatorCopy("second-conversation");
+    const firstParsed = await parseRaw(first);
+    const secondParsed = await parseRaw(second);
+    const filedFirst = await verifiedImports.ingestDirectOperatorCopy(
+      "orbit",
+      first,
+      firstParsed,
+      "contact@orbit.example.com",
+    );
+    const filedSecond = await verifiedImports.ingestDirectOperatorCopy(
+      "orbit",
+      second,
+      secondParsed,
+      "contact@orbit.example.com",
+    );
+    expect(filedFirst).toMatchObject({ kind: "stored", value: { newThread: true } });
+    expect(filedSecond).toMatchObject({ kind: "stored", value: { newThread: true } });
+    if (filedFirst?.kind !== "stored" || filedSecond?.kind !== "stored")
+      throw new Error("verified copies were not filed");
+    expect(filedSecond.value.threadId).not.toBe(filedFirst.value.threadId);
+    expect(await projectDb.prepare("SELECT COUNT(*) n FROM tickets").first("n")).toBe(2);
+    const unrelatedReference = operatorCopy("mismatched-recipient", undefined, {
+      to: "different-partner@business.example.net",
+      inReplyTo: firstParsed.messageId,
+    });
+    const heldReference = await verifiedImports.ingestDirectOperatorCopy(
+      "orbit",
+      unrelatedReference,
+      await parseRaw(unrelatedReference),
+      "contact@orbit.example.com",
+    );
+    expect(heldReference).toEqual({ kind: "held" });
+    expect(await projectDb.prepare("SELECT COUNT(*) n FROM tickets").first("n")).toBe(2);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) n FROM delivery_jobs WHERE kind LIKE 'notification_%'",
+      ).first("n"),
+    ).toBe(0);
+  });
+
   it("keeps the outer sender separate, denies review across projects and files exactly once", async () => {
     const { project, other, imports, registry, env } = await setup();
     const first = await imports.receive("orbit", forward, reviewer.id, false);
@@ -904,6 +1139,141 @@ describe("external mail import review", () => {
     );
   });
 
+  it("replies through the Project inbox with stable threading and suppresses its own copy", async () => {
+    const { project, env, registry } = await setup();
+    await ensureOutboundCategory();
+    const configured = {
+      ...withOperatorMail(env, project),
+      EXTERNAL_MAIL_IDENTITIES: {
+        [project]: [
+          {
+            address: "operator@staff.orbit.example.com",
+            name: "Example Operator",
+            signature: "Example team",
+            verified: true,
+          },
+        ],
+      },
+    };
+    const imports = new ExternalMailImports(configured, registry);
+    const original = operatorCopy("console-reply-seed");
+    const filed = await imports.ingestDirectOperatorCopy(
+      "orbit",
+      original,
+      await parseRaw(original),
+      "contact@orbit.example.com",
+    );
+    if (filed?.kind !== "stored") throw new Error("operator copy was not filed");
+
+    const transportId = crypto.randomUUID();
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: transportId }));
+    const outbound = new ExternalMailOutbound(configured, registry, fetcher);
+    const id = crypto.randomUUID();
+    const draft = {
+      id,
+      revision: 0,
+      from: "operator@staff.orbit.example.com",
+      to: ["partner@business.example.net"],
+      subject: "Re: Partnership proposal",
+      bodyText: "Thank you. Let us schedule a call.",
+      includeSignature: false,
+      threadId: filed.value.threadId,
+    };
+    const saved = await outbound.saveDraft(project, draft, Scope.all, reviewer.id);
+    expect(saved).toMatchObject({
+      ok: true,
+      value: {
+        preview: {
+          to: draft.to,
+          cc: [],
+          replyTo: "contact@orbit.example.com",
+        },
+      },
+    });
+    if (!saved.ok) throw new Error(saved.error.code);
+    await outbound.send(project, id, saved.value.revision, Scope.all, reviewer.id);
+    await outbound.drain();
+
+    const sent = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as {
+      headers: Record<string, string>;
+      reply_to: string;
+      to: string[];
+      cc?: string[];
+    };
+    const outboundMessageId = `<${id}@staff.orbit.example.com>`;
+    expect(sent).toMatchObject({
+      reply_to: "contact@orbit.example.com",
+      to: draft.to,
+      headers: {
+        "Message-ID": outboundMessageId,
+        "In-Reply-To": "<console-reply-seed@staff.orbit.example.com>",
+        References: "<console-reply-seed@staff.orbit.example.com>",
+      },
+    });
+    expect(sent.cc).toBeUndefined();
+
+    const supportDb = await registry.forProject(project);
+    const support = new SupportRepository(supportDb);
+    expect(await support.detail(filed.value.threadId)).toMatchObject({
+      messages: [
+        { direction: "outbound", to: ["partner@business.example.net"] },
+        {
+          direction: "outbound",
+          sender: "operator@staff.orbit.example.com",
+          to: ["partner@business.example.net"],
+          cc: [],
+          bodyText: "Thank you. Let us schedule a call.",
+        },
+      ],
+    });
+
+    const selfCopy = operatorCopy(id);
+    expect(
+      await imports.ingestDirectOperatorCopy(
+        "orbit",
+        selfCopy,
+        await parseRaw(selfCopy),
+        "contact@orbit.example.com",
+      ),
+    ).toMatchObject({
+      kind: "stored",
+      value: { duplicate: true, threadId: filed.value.threadId },
+    });
+    expect((await support.detail(filed.value.threadId))?.messages).toHaveLength(2);
+
+    const services = buildServices(configured, () => {});
+    const reply = await services.support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: "partner@business.example.net",
+        to: "contact@orbit.example.com",
+        recipients: ["contact@orbit.example.com"],
+        toAddresses: ["contact@orbit.example.com"],
+        ccAddresses: [],
+        messageId: "<partner-console-reply@business.example.net>",
+        inReplyTo: outboundMessageId,
+        references: ["<console-reply-seed@staff.orbit.example.com>", outboundMessageId],
+        subject: "Re: Partnership proposal",
+        bodyText: "Tuesday works for us.",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(reply).toMatchObject({
+      ok: true,
+      value: { threadId: filed.value.threadId, newThread: false },
+    });
+    expect(
+      await env.DB.prepare("SELECT kind FROM external_mail_events WHERE project_id=?")
+        .bind(project)
+        .all(),
+    ).toMatchObject({ results: [{ kind: "reply_received" }] });
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) n FROM delivery_jobs WHERE kind LIKE 'notification_%'",
+      ).first("n"),
+    ).toBe(0);
+  });
+
   it("previews, retries an immutable send once, and threads a provider-confirmed reply", async () => {
     const { project, env } = await setup();
     const resultId = crypto.randomUUID();
@@ -962,7 +1332,10 @@ describe("external mail import review", () => {
     ).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
     expect(await outbound.saveDraft(project, draft, Scope.all, reviewer.id)).toMatchObject({
       ok: true,
-      value: { revision: 1, preview: { to: draft.to, bcc: draft.bcc } },
+      value: {
+        revision: 1,
+        preview: { to: draft.to, bcc: draft.bcc, replyTo: sender },
+      },
     });
     expect(fetcher).not.toHaveBeenCalled();
     await outbound.send(project, id, 1, Scope.all, reviewer.id);
@@ -983,6 +1356,7 @@ describe("external mail import review", () => {
       to: draft.to,
       cc: draft.cc,
       bcc: draft.bcc,
+      headers: { "Message-ID": `<${id}@example.com>` },
       attachments: draft.attachments.map(({ filename, content }) => ({ filename, content })),
     });
     expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({

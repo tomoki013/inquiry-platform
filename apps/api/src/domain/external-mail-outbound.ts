@@ -182,8 +182,14 @@ export class ExternalMailOutbound {
     const identities = this.identitiesFor(project);
     const identity = identities.find((item) => normalize(item.address) === normalize(draft.from));
     if (!identity) return fail("FORBIDDEN", "選択した送信元を使用できません。");
-    const replyTo = normalize(draft.replyTo ?? identity.replyTo ?? identity.address);
-    if (!identities.some((item) => normalize(item.address) === replyTo))
+    const route = this.delivery(project);
+    const replyTo = normalize(
+      draft.replyTo ?? route.supportEmail ?? identity.replyTo ?? identity.address,
+    );
+    if (
+      !identities.some((item) => normalize(item.address) === replyTo) &&
+      normalize(route.supportEmail ?? "") !== replyTo
+    )
       return fail("FORBIDDEN", "選択した Reply-To を使用できません。");
 
     const to = unique(draft.to);
@@ -192,10 +198,24 @@ export class ExternalMailOutbound {
       (address) => !to.includes(address) && !cc.includes(address),
     );
     const recipients = [...to, ...cc, ...bcc];
+    const ownAddresses = new Set(
+      [
+        this.env.SUPPORT_EMAIL,
+        this.env.NOREPLY_EMAIL,
+        this.env.REPORT_EMAIL,
+        route.supportEmail,
+        ...(route.senderAddresses ?? []),
+      ]
+        .filter((address): address is string => Boolean(address))
+        .map(normalize),
+    );
+    const ownDomains = new Set((route.senderDomains ?? []).map((domain) => domain.toLowerCase()));
     if (
       recipients.some(
         (address) =>
           identities.some((item) => normalize(item.address) === address) ||
+          ownAddresses.has(address) ||
+          ownDomains.has(address.split("@")[1] ?? "") ||
           /^import-[a-f0-9]{32,64}@/.test(address),
       )
     )
@@ -238,6 +258,10 @@ export class ExternalMailOutbound {
           const index = ids.indexOf(inReplyTo);
           references = index < 0 ? [inReplyTo] : ids.slice(0, index + 1);
         }
+      } else {
+        const ids = await support.threadReferences(threadId);
+        inReplyTo = ids.inReplyTo;
+        references = ids.references;
       }
     } else if (draft.parentId) {
       return notFound("親メール");
@@ -360,7 +384,8 @@ export class ExternalMailOutbound {
       identity &&
       JSON.stringify(identity) === JSON.stringify(payload.identity) &&
       payload.providerFingerprint === (await this.fingerprint(project)) &&
-      identities.some((item) => normalize(item.address) === payload.replyTo)
+      (identities.some((item) => normalize(item.address) === payload.replyTo) ||
+        normalize(this.delivery(project).supportEmail ?? "") === payload.replyTo)
     );
   }
 
@@ -578,6 +603,8 @@ export class ExternalMailOutbound {
     if (!to) return error("RECIPIENT_MISSING");
     const signature = payload.includeSignature ? payload.identity.signature : "";
     const text = signature ? `${payload.bodyText.trimEnd()}\n\n${signature}` : payload.bodyText;
+    const messageIdDomain = payload.identity.address.split("@")[1]?.toLowerCase() || "localhost";
+    const messageId = `<${row.id}@${messageIdDomain}>`;
     const attachments = [];
     for (const file of payload.files) {
       const object = await this.bucket?.get(file.key);
@@ -603,6 +630,7 @@ export class ExternalMailOutbound {
       text,
       signatureText: signature,
       idempotencyKey: `external-mail/${project}/${row.id}`,
+      messageId,
       inReplyTo: payload.inReplyTo,
       references: payload.references,
     });
@@ -632,9 +660,10 @@ export class ExternalMailOutbound {
             }),
             db
               .prepare(
-                "UPDATE tickets SET category_id='external-outbound' WHERE id=? AND EXISTS(SELECT 1 FROM ticket_categories WHERE id='external-outbound' AND is_active=1)",
+                "UPDATE tickets SET category_id='external-outbound',status='WAITING_CUSTOMER',revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM ticket_categories WHERE id='external-outbound' AND is_active=1)",
               )
               .bind(row.thread_id),
+            support.statusStatement(row.thread_id, "pending_user"),
           ]
         : []),
       support.insertMessageStatement({
@@ -642,22 +671,18 @@ export class ExternalMailOutbound {
         threadId: row.thread_id,
         direction: "outbound",
         transportId: result.transportId,
-        providerMessageId: rfcMessageId(result.providerMessageId),
+        providerMessageId: rfcMessageId(result.providerMessageId) ?? messageId,
         inReplyTo: payload.inReplyTo,
         sender: payload.from,
         recipient: [...payload.to, ...payload.cc].join(", "),
+        toAddresses: payload.to,
+        ccAddresses: payload.cc,
         bodyText: text,
         at: deliveredAt,
       }),
-      ...(result.providerMessageId
-        ? [
-            db
-              .prepare(
-                "UPDATE support_messages SET message_id_checked_at=? WHERE id=? AND provider_message_id IS NOT NULL",
-              )
-              .bind(deliveredAt, row.id),
-          ]
-        : []),
+      db
+        .prepare("UPDATE support_messages SET message_id_checked_at=? WHERE id=?")
+        .bind(deliveredAt, row.id),
       ...support.mailSubjectStatements(row.id, row.thread_id, payload.subject, {
         conversation: payload.subject,
       }),
