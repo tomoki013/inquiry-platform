@@ -3,7 +3,7 @@ import { can, permissionFor } from "@inquiry-platform/core";
 import { Hono } from "hono";
 import type { AdminWebEnv } from "./env";
 import { failure } from "./http";
-import { coreFor, resolveIdentity } from "./identity";
+import { coreFor, externalMailCoreFor, resolveIdentity } from "./identity";
 import { inquiryMcp } from "./mcp";
 import { type AdminApi, registerApiRoutes } from "./routes/api";
 import { requireSafeMutation, securityHeaders } from "./security";
@@ -35,7 +35,9 @@ export function createApp() {
       // detail to whoever is asking.
       return failure(c, { code: "UNAUTHORIZED", message: "サインインが必要です。" }, 401);
     }
-    const core = coreFor(identity, c.env);
+    // An external-mail console works its own Project, through a binding scoped to it.
+    const consoleCore = externalMailCoreFor(c.req.raw, c.env);
+    const core = consoleCore === undefined ? coreFor(identity, c.env) : consoleCore;
     if (!core)
       return failure(
         c,

@@ -95,6 +95,8 @@ Secret は Core に登録する。Project の画面は公開 sitekey と同じ a
 
 Core の `PROJECT_FEATURES` で Project ID ごとに `inquiryShare: true`（`inquiry` と同じ階層）を指定する。既定はオフで、オフにすると新規発行と既存コードの引き換えを拒否する。アプリ独自の管理画面から共通のレビュー画面に案内する場合、その Project だけに限定した Core binding を Gateway の `INQUIRY_SHARE_PROJECTS` に登録する。別サイト用のレビュー API は Access の admin に限定される。複数 Project のコード引き換え用 binding `INQUIRY_SHARE_REDEEM` は、専用 MCP 内の引き換えにだけ使われる。
 
+別サイトの管理画面（Gateway の `EXTERNAL_MAIL_CONSOLES`）から対外メールを使う場合、その Project だけに限定した Core binding を `EXTERNAL_MAIL_CORE_<名前>` で Gateway に置き、`EXTERNAL_MAIL_CORES` に `{ "<Project ID>": "EXTERNAL_MAIL_CORE_<名前>" }` を登録する。未登録なら従来どおり `ADMIN_CORE` を使うため、`ADMIN_CORE` に scope を付けた Gateway では範囲外として「Projectが見つかりませんでした」になる。名前が不正・binding が無い場合は `ADMIN_CORE` に広げず拒否する。
+
 管理画面で問い合わせを1件開き、共有用に書き直したやり取りだけを確認して共有コードを発行する。氏名・連絡先・住所・識別番号や第三者を特定できる情報は操作者が取り除く。基盤は記録済みの氏名とメールアドレス、典型的なメールアドレスや電話番号を追加で検出する。入力文に残るあらゆる個人情報を自動で判定することはできない。
 
 `read_approved_inquiry` はその操作者の10分間・1回限りのコードで確認済みの発言だけを返す。新しいコードを作ると前のコードは無効になる。受け取った文章で返信案を作り、`{{userName}}` のような箇所は管理画面に戻って差し替える。専用 MCP が持つツールはこの読み取り操作のみ。
