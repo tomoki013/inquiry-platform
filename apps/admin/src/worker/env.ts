@@ -12,7 +12,7 @@ export interface AdminWebEnv {
   ACCESS_AUD: string;
   /** Allowed Origin for cookie-authenticated browser clients. */
   ADMIN_ORIGIN: string;
-  /** Exact browser origin to alternate Access audience and Project. External mail only. */
+  /** Exact browser origin to alternate Access audience and immutable Project ID. External mail only. */
   EXTERNAL_MAIL_CONSOLES?: Record<string, { audience: string; projectId: string }>;
   ENVIRONMENT: string;
   ENABLE_INQUIRY_MCP?: string;

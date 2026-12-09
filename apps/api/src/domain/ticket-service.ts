@@ -1,6 +1,7 @@
 import {
   type ActorRef,
   createTicketSchema,
+  decodeMailRecipientHeaders,
   fail,
   newId,
   nowIso,
@@ -60,7 +61,7 @@ const atRisk = [
     return `(t.${c} IS NULL AND t.closed_at IS NULL AND ${clockExpression(c, m, 0.8)})`;
   })
   .join(" OR ");
-const SELECT = `SELECT t.*,s.name AS service_name,CASE WHEN t.type='REPORT' OR t.service_id IN (SELECT value FROM json_each(?)) THEN 'OK' WHEN ${breached} THEN 'BREACHED' WHEN ${atRisk} THEN 'AT_RISK' ELSE 'OK' END AS sla_state,
+const SELECT = `SELECT t.*,s.name AS service_name,CASE WHEN t.type='REPORT' OR t.category_id='external-outbound' OR t.service_id IN (SELECT value FROM json_each(?)) THEN 'OK' WHEN ${breached} THEN 'BREACHED' WHEN ${atRisk} THEN 'AT_RISK' ELSE 'OK' END AS sla_state,
  (SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='report' LIMIT 1) AS report_id,
  COALESCE((SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' AND source_id=t.id),(SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' LIMIT 1)) AS thread_id,
  CASE WHEN EXISTS(SELECT 1 FROM ticket_sources WHERE ticket_id=t.id AND source_type='report') THEN 'report'
@@ -146,6 +147,9 @@ export class TicketService {
       values: unknown[] = [];
     const domain = domainCondition(input.domain);
     if (domain) where.push(domain);
+    // Outbound external correspondence is managed in its own inbox and does
+    // not affect ordinary inquiry queues or their counts.
+    if (!external) where.push("COALESCE(category_id,'')<>'external-outbound'");
     const scoped = scope.where("service_id");
     if (scoped) {
       where.push(scoped.sql);
@@ -298,7 +302,10 @@ export class TicketService {
           placeholders = ids.map(() => "?").join(",");
         const rows = await this.db.batch([
           this.db
-            .prepare(`SELECT * FROM ticket_messages WHERE ticket_id=? AND id IN (${placeholders})`)
+            .prepare(
+              `SELECT m.* FROM ticket_messages m
+               WHERE m.ticket_id=? AND m.id IN (${placeholders})`,
+            )
             .bind(ticket.id, ...ids),
           this.db
             .prepare(`SELECT * FROM ticket_events WHERE ticket_id=? AND id IN (${placeholders})`)
@@ -319,16 +326,21 @@ export class TicketService {
         for (const item of keys.results) {
           if (item.kind === "message") {
             const value = messages.find((m) => m.id === item.id);
-            if (value)
+            if (value) {
+              const headers = decodeMailRecipientHeaders(value.recipient);
               timeline.push({
                 kind: "message",
                 value: {
                   ...value,
+                  recipient: headers.recipient,
+                  to: headers.to,
+                  cc: headers.cc,
                   attachments: attachments
                     .filter((a) => a.message_id === value.legacy_message_id)
                     .map((a) => ({ id: a.id, originalFilename: a.original_filename })),
                 },
               });
+            }
           } else {
             const value = events.find((e) => e.id === item.id);
             if (value) timeline.push({ kind: "event", value });
@@ -807,7 +819,7 @@ export class TicketService {
       const scoped = scope.where("service_id");
       const domain = domainCondition(selectedDomain);
       const at = nowIso(),
-        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED')${domain ? ` AND ${domain}` : ""}${scoped ? ` AND ${scoped.sql}` : ""}`,
+        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED') AND COALESCE(category_id,'')<>'external-outbound'${domain ? ` AND ${domain}` : ""}${scoped ? ` AND ${scoped.sql}` : ""}`,
         only = scoped?.values ?? [];
       const counts = await this.db
         .prepare(

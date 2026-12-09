@@ -85,7 +85,9 @@ export class AppRepository {
                 (SELECT COUNT(*) FROM reports r
                   WHERE r.app_id = a.id AND r.status IN ('open','reviewing')) AS open_reports,
                 (SELECT COUNT(*) FROM support_threads s
-                  WHERE s.app_id = a.id AND s.status IN ('open','pending_user')) AS open_support
+                  WHERE s.app_id = a.id AND s.status IN ('open','pending_user')
+                    AND NOT EXISTS(SELECT 1 FROM ticket_sources ts JOIN tickets t ON t.id=ts.ticket_id
+                      WHERE ts.source_type='support' AND ts.source_id=s.id AND t.category_id='external-outbound')) AS open_support
            FROM apps a
           WHERE (? = 1 OR a.archived_at IS NULL)
           ORDER BY a.archived_at IS NOT NULL, a.name COLLATE NOCASE`,
@@ -121,7 +123,9 @@ export class AppRepository {
                 (SELECT COUNT(*) FROM reports r
                   WHERE r.app_id = a.id AND r.status IN ('open','reviewing')) AS open_reports,
                 (SELECT COUNT(*) FROM support_threads s
-                  WHERE s.app_id = a.id AND s.status IN ('open','pending_user')) AS open_support
+                  WHERE s.app_id = a.id AND s.status IN ('open','pending_user')
+                    AND NOT EXISTS(SELECT 1 FROM ticket_sources ts JOIN tickets t ON t.id=ts.ticket_id
+                      WHERE ts.source_type='support' AND ts.source_id=s.id AND t.category_id='external-outbound')) AS open_support
            FROM apps a WHERE a.id = ?`,
       )
       .bind(id)

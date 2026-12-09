@@ -190,6 +190,8 @@ export interface TicketMessage {
   visibility: "PUBLIC" | "INTERNAL";
   sender: string | null;
   recipient: string | null;
+  to?: string[];
+  cc?: string[];
   subject: string | null;
   body: string;
   created_at: string;

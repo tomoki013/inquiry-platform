@@ -1,3 +1,4 @@
+import { mailRecipientAddresses } from "@inquiry-platform/core";
 import { findReportReplyThread } from "./report-threading";
 
 type ReplyReference = { from: string; subject: string; bodyText: string; appId?: string };
@@ -68,7 +69,9 @@ async function findTicketReplyThread(
       .all<{ recipient: string | null }>();
     if (
       recipients.results.some((message) =>
-        message.recipient?.split(",").some((address) => address.trim().toLowerCase() === sender),
+        mailRecipientAddresses(message.recipient).some(
+          (address) => address.trim().toLowerCase() === sender,
+        ),
       )
     )
       matches.push(row);

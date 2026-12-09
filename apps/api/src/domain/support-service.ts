@@ -182,6 +182,8 @@ export class SupportService {
           // All of To and Cc, not just our own address: a reply-all is
           // worked out from this message later.
           recipient: input.recipients.length ? input.recipients.join(", ") : input.to,
+          toAddresses: input.toAddresses,
+          ccAddresses: input.ccAddresses,
           bodyText: input.bodyText,
           at,
         }),

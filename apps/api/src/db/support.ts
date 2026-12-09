@@ -10,7 +10,13 @@ import type {
   SupportThreadListPage,
   SupportThreadSummary,
 } from "@inquiry-platform/core";
-import { newId, nowIso } from "@inquiry-platform/core";
+import {
+  decodeMailRecipientHeaders,
+  encodeMailRecipientHeaders,
+  mailRecipientAddresses,
+  newId,
+  nowIso,
+} from "@inquiry-platform/core";
 import { Scope, THREAD_SERVICE } from "../domain/scope";
 import { privateText } from "../privacy/crypto";
 
@@ -111,6 +117,7 @@ export class SupportRepository {
     references: readonly string[],
     sender: string,
     appId?: string,
+    requireParticipant = false,
   ): Promise<{ threadId?: string; ambiguous: boolean }> {
     const ids = [
       ...new Set(
@@ -146,11 +153,12 @@ export class SupportRepository {
       [
         row.requester_email,
         ...(row.direction === "inbound" ? [row.sender] : []),
-        ...(row.recipient ?? "").split(","),
+        ...mailRecipientAddresses(row.recipient),
       ].some((address) => address?.trim().toLowerCase() === from),
     );
     const managed = rows.results.some((row) => row.external === 1);
-    if (threads.size > 1 || (managed && !matches)) return { ambiguous: true };
+    if (threads.size > 1 || ((managed || requireParticipant) && !matches))
+      return { ambiguous: true };
     return threads.size === 1
       ? { threadId: rows.results[0]?.id, ambiguous: false }
       : { ambiguous: false };
@@ -197,21 +205,26 @@ export class SupportRepository {
       );
   }
 
-  insertMessageStatement(values: {
-    id: string;
-    threadId: string;
-    direction: SupportDirection;
-    providerMessageId?: string;
-    transportId?: string;
-    inReplyTo?: string;
-    sender?: string;
-    recipient?: string;
-    bodyText: string;
-    at: string;
-  }): D1PreparedStatement {
+  insertMessageStatement(
+    values: {
+      id: string;
+      threadId: string;
+      direction: SupportDirection;
+      providerMessageId?: string;
+      transportId?: string;
+      inReplyTo?: string;
+      sender?: string;
+      recipient?: string;
+      toAddresses?: readonly string[];
+      ccAddresses?: readonly string[];
+      bodyText: string;
+      at: string;
+    },
+    ifMissing = false,
+  ): D1PreparedStatement {
     return this.db
       .prepare(
-        `INSERT INTO support_messages
+        `INSERT ${ifMissing ? "OR IGNORE " : ""}INTO support_messages
            (id, thread_id, direction, provider_message_id, in_reply_to,
             sender, recipient, body_text, created_at, transport_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -223,7 +236,10 @@ export class SupportRepository {
         values.providerMessageId ?? null,
         values.inReplyTo ?? null,
         privateText(this.db, values.sender ?? null),
-        privateText(this.db, values.recipient ?? null),
+        privateText(
+          this.db,
+          encodeMailRecipientHeaders(values.recipient, values.toAddresses, values.ccAddresses),
+        ),
         privateText(this.db, values.bodyText),
         values.at,
         values.transportId ?? null,
@@ -339,6 +355,7 @@ export class SupportRepository {
     const where: string[] = [
       "NOT EXISTS (SELECT 1 FROM support_thread_redirects x WHERE x.source_thread_id=t.id)",
       "NOT EXISTS (SELECT 1 FROM reports r WHERE r.support_thread_id=t.id)",
+      "NOT EXISTS (SELECT 1 FROM ticket_sources ts JOIN tickets tk ON tk.id=ts.ticket_id WHERE ts.source_type='support' AND ts.source_id=t.id AND tk.category_id='external-outbound')",
     ];
     const values: unknown[] = [];
     const scoped = scope.where(THREAD_SERVICE);
@@ -432,18 +449,21 @@ export class SupportRepository {
     return {
       ...toSummary(row),
       resolvedAt: row.resolved_at ?? undefined,
-      messages: messages.map(
-        (message): SupportMessage => ({
+      messages: messages.map((message): SupportMessage => {
+        const headers = decodeMailRecipientHeaders(message.recipient);
+        return {
           id: message.id,
           threadId: message.thread_id,
           direction: message.direction as SupportDirection,
           sender: message.sender ?? undefined,
-          recipient: message.recipient ?? undefined,
+          recipient: headers.recipient ?? undefined,
+          to: headers.to,
+          cc: headers.cc,
           bodyText: message.body_text,
           createdAt: message.created_at,
           attachments: byMessage.get(message.id) ?? [],
-        }),
-      ),
+        };
+      }),
     };
   }
 
@@ -498,7 +518,7 @@ export class SupportRepository {
     const scoped = scope.where(THREAD_SERVICE);
     const row = await this.db
       .prepare(
-        `SELECT COUNT(*) AS total FROM support_threads t WHERE t.status IN ('open','pending_user') AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.support_thread_id=t.id) AND t.id NOT IN (SELECT source_thread_id FROM support_thread_redirects)${scoped ? ` AND ${scoped.sql}` : ""}`,
+        `SELECT COUNT(*) AS total FROM support_threads t WHERE t.status IN ('open','pending_user') AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.support_thread_id=t.id) AND NOT EXISTS (SELECT 1 FROM ticket_sources ts JOIN tickets tk ON tk.id=ts.ticket_id WHERE ts.source_type='support' AND ts.source_id=t.id AND tk.category_id='external-outbound') AND t.id NOT IN (SELECT source_thread_id FROM support_thread_redirects)${scoped ? ` AND ${scoped.sql}` : ""}`,
       )
       .bind(...(scoped?.values ?? []))
       .first<{ total: number }>();
@@ -509,7 +529,7 @@ export class SupportRepository {
     const scoped = scope.where(THREAD_SERVICE);
     const row = await this.db
       .prepare(
-        `SELECT COUNT(*) AS total FROM support_threads t WHERE NOT EXISTS (SELECT 1 FROM reports r WHERE r.support_thread_id=t.id) AND t.id NOT IN (SELECT source_thread_id FROM support_thread_redirects)${scoped ? ` AND ${scoped.sql}` : ""}`,
+        `SELECT COUNT(*) AS total FROM support_threads t WHERE NOT EXISTS (SELECT 1 FROM reports r WHERE r.support_thread_id=t.id) AND NOT EXISTS (SELECT 1 FROM ticket_sources ts JOIN tickets tk ON tk.id=ts.ticket_id WHERE ts.source_type='support' AND ts.source_id=t.id AND tk.category_id='external-outbound') AND t.id NOT IN (SELECT source_thread_id FROM support_thread_redirects)${scoped ? ` AND ${scoped.sql}` : ""}`,
       )
       .bind(...(scoped?.values ?? []))
       .first<{ total: number }>();

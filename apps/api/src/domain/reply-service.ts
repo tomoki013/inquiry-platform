@@ -12,6 +12,7 @@ import {
   createReplyTemplateInputSchema,
   fail,
   listReplyTemplatesInputSchema,
+  mailRecipientAddresses,
   newId,
   nowIso,
   ok,
@@ -516,7 +517,7 @@ export class ReplyService {
     );
     const ownDomains = new Set([...own].map((a) => a.split("@")[1]).filter(Boolean));
     const person = requester.trim().toLowerCase();
-    const found = [latest.sender ?? "", ...(latest.recipient ?? "").split(",")]
+    const found = [latest.sender ?? "", ...mailRecipientAddresses(latest.recipient)]
       .map((a) => a.trim().toLowerCase())
       .filter(
         (a) =>
@@ -1149,6 +1150,8 @@ export class ReplyService {
           // As sent, overrides included: a reply from any of them that lost
           // its headers is still filed here (`findTicketReplyThread`).
           recipient: [...to, ...cc].join(", "),
+          toAddresses: to,
+          ccAddresses: cc,
           // The finished text, stored as sent. Never re-rendered from a
           // template later: editing a template must not change what somebody
           // was actually told.

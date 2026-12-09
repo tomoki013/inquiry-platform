@@ -5,17 +5,22 @@ import {
   externalMailOperators,
   externalMailReviewInput,
   fail,
+  type IngestInboundEmailResult,
   newId,
   nowIso,
   ok,
   SUPPORT_BODY_LIMIT,
 } from "@inquiry-platform/core";
+import type { ParsedInboundEmail } from "@inquiry-platform/mail-parser";
+import { verifyForwardedSender } from "@inquiry-platform/mail-parser/forward-auth";
 import {
   type OriginalMail,
   parseEmlImport,
   parseForwardedImport,
+  rfcMessageId,
 } from "@inquiry-platform/mail-parser/import";
 import { MAX_INBOUND_BYTES } from "@inquiry-platform/mail-parser/journal";
+import { UnconfiguredMailProvider } from "@inquiry-platform/notification/mail";
 import { z } from "zod";
 import { AuditRepository } from "../db/audit";
 import { FileStore } from "../db/files";
@@ -23,12 +28,18 @@ import { SupportRepository } from "../db/support";
 import type { AdminCoreEnv } from "../env";
 import { privateCipher, privateText } from "../privacy/crypto";
 import { privateBucket } from "../privacy/files";
+import { projectMailResolver } from "../project-mail";
 import type { ProjectRegistry } from "../storage/database";
 import { mailEvent } from "./external-mail-events";
 import { attachmentAllowed } from "./external-mail-files";
 import { notFound, validationFailure } from "./failures";
 import { sha256Hex } from "./identity";
 import type { Scope } from "./scope";
+import { findInboundReplyThread } from "./ticket-threading";
+
+export type DirectOperatorMailResult =
+  | { kind: "held" }
+  | { kind: "stored"; value: IngestInboundEmailResult };
 
 type Source = ExternalMailImportSummary["source"];
 type Row = {
@@ -45,6 +56,7 @@ type Row = {
   thread_id: string | null;
   message_id: string | null;
   body_redacted_at: string | null;
+  owns_thread: number;
 };
 type Manual = z.infer<typeof externalMailManualInput>;
 type Original = { candidates: OriginalMail[]; forwardedBy?: string; manual?: Manual };
@@ -103,6 +115,7 @@ export class ExternalMailImports {
   private readonly operators;
   private readonly cipher;
   private readonly bucket;
+  private readonly resolveMail;
 
   constructor(
     private readonly env: AdminCoreEnv,
@@ -113,6 +126,11 @@ export class ExternalMailImports {
     this.cipher = privateCipher(env);
     this.bucket =
       env.PRIVATE_FILES && this.cipher ? privateBucket(env.PRIVATE_FILES, this.cipher) : undefined;
+    this.resolveMail = projectMailResolver(
+      env.PROJECT_MAIL_PROVIDERS,
+      env,
+      new UnconfiguredMailProvider(),
+    );
   }
 
   private async enabled(project: string) {
@@ -226,6 +244,279 @@ export class ExternalMailImports {
       bytes,
       "mail-ingress",
     );
+  }
+
+  /**
+   * File a verified operator's own external-mail copy before the ordinary
+   * inquiry path rejects it as a self-sent message. Uncertain copies are held
+   * for review and never enter the receipt or new-inquiry notification path.
+   */
+  async ingestDirectOperatorCopy(
+    projectSlug: string,
+    bytes: Uint8Array,
+    parsed: ParsedInboundEmail,
+    envelopeTo: string,
+  ): Promise<DirectOperatorMailResult | undefined> {
+    const project = await this.env.DB.prepare(
+      "SELECT id FROM apps WHERE slug=? AND archived_at IS NULL",
+    )
+      .bind(projectSlug)
+      .first<{ id: string }>();
+    if (!project || !Object.hasOwn(this.operators, project.id) || !(await this.enabled(project.id)))
+      return;
+
+    const route = this.resolveMail(project.id);
+    const sender = parsed.from.trim().toLowerCase();
+    const allowedSenders = (route.senderAddresses ?? []).map((address) => address.toLowerCase());
+    if (!allowedSenders.includes(sender)) return;
+    const systemAddresses = [
+      this.env.SUPPORT_EMAIL,
+      this.env.NOREPLY_EMAIL,
+      this.env.REPORT_EMAIL,
+      route.supportEmail,
+    ].flatMap((address) => (address ? [address.toLowerCase()] : []));
+    if (systemAddresses.includes(sender)) return { kind: "held" };
+
+    const verified = this.authenticatedOperator(project.id, bytes, sender);
+    const importId = await this.directImportId(project.id, parsed.messageId, bytes);
+    if (!verified) {
+      const saved = await this.stage(
+        project.id,
+        importId,
+        "direct",
+        "quarantined",
+        bytes,
+        "mail-ingress",
+      );
+      if (!saved.ok) throw new Error("DIRECT_MAIL_QUARANTINE_FAILED");
+      return { kind: "held" };
+    }
+
+    const messageId = rfcMessageId(parsed.messageId);
+    const inReplyTo = rfcMessageId(parsed.inReplyTo);
+    const references = parsed.references.flatMap((value) => rfcMessageId(value) ?? []);
+    const original: OriginalMail = {
+      from: { address: sender, ...(parsed.fromName ? { name: parsed.fromName } : {}) },
+      replyTo: [],
+      to: parsed.toAddresses.map((address) => ({ address })),
+      cc: parsed.ccAddresses.map((address) => ({ address })),
+      subject: parsed.subject,
+      sentAt: parsed.sentAt,
+      bodyText: parsed.bodyText,
+      messageId,
+      inReplyTo,
+      references,
+      automated: parsed.automated,
+      attachments: parsed.attachments,
+    };
+    const hold = async (state: "pending" | "quarantined" = "pending") => {
+      const saved = await this.stage(project.id, importId, "direct", state, bytes, "mail-ingress");
+      if (!saved.ok) throw new Error("DIRECT_MAIL_REVIEW_FAILED");
+      return { kind: "held" } as const;
+    };
+    if (
+      parsed.automated ||
+      !messageId ||
+      parsed.bodyText.length > SUPPORT_BODY_LIMIT ||
+      parsed.toAddresses.length + parsed.ccAddresses.length === 0
+    )
+      return hold("quarantined");
+
+    const digest = await this.originalDigest(project.id, original);
+    if (!digest) return hold("quarantined");
+    const priorImport = await this.row(project.id, importId);
+    if (priorImport) {
+      if (
+        priorImport.state === "approved" &&
+        priorImport.original_digest === digest &&
+        priorImport.thread_id &&
+        priorImport.message_id
+      )
+        return {
+          kind: "stored",
+          value: {
+            threadId: priorImport.thread_id,
+            messageId: priorImport.message_id,
+            duplicate: true,
+            newThread: priorImport.owns_thread === 1,
+          },
+        };
+      return { kind: "held" };
+    }
+    const duplicate = await this.byOriginal(project.id, digest);
+    if (duplicate) {
+      if (duplicate.state === "approved" && duplicate.thread_id && duplicate.message_id)
+        return {
+          kind: "stored",
+          value: {
+            threadId: duplicate.thread_id,
+            messageId: duplicate.message_id,
+            duplicate: true,
+            newThread: duplicate.owns_thread === 1,
+          },
+        };
+      return { kind: "held" };
+    }
+
+    const db = await this.registry.forProject(project.id);
+    const support = new SupportRepository(db);
+    const seen = await support.messageExists(messageId);
+    if (seen)
+      return {
+        kind: "stored",
+        value: { threadId: seen.thread_id, messageId: seen.id, duplicate: true, newThread: false },
+      };
+
+    const recipients = this.externalRecipients(project.id, original, envelopeTo);
+    if (!recipients.length) return hold("pending");
+    const hasReferences = !!inReplyTo || references.length > 0;
+    let threadId: string | undefined;
+    if (hasReferences) {
+      const matches = await Promise.all(
+        recipients.map((recipient) =>
+          support.matchInboundHeaders(inReplyTo, references, recipient, project.id, true),
+        ),
+      );
+      const ids = new Set(matches.flatMap((match) => (match.threadId ? [match.threadId] : [])));
+      if (matches.some((match) => match.ambiguous) || ids.size > 1 || ids.size === 0)
+        return hold("pending");
+      threadId = [...ids][0];
+    } else {
+      threadId =
+        (await findInboundReplyThread(db, {
+          from: recipients[0] ?? "",
+          subject: parsed.subject,
+          bodyText: parsed.bodyText,
+          appId: project.id,
+        })) ?? undefined;
+    }
+    const existingThread = threadId ? await support.findThread(threadId) : null;
+    if (
+      threadId &&
+      (!existingThread || existingThread.app_id !== project.id || existingThread.report_id)
+    )
+      return hold("pending");
+    const newThread = !existingThread;
+    const at = parsed.sentAt ?? nowIso();
+    const stableThreadId = existingThread?.id ?? importId;
+    const stableMessageId = importId;
+    const rawDigest = await sha256Hex(bytes);
+    const key = rawKey(project.id, importId, rawDigest);
+    const expires = new Date(Date.now() + 30 * DAY).toISOString();
+    await this.bucket!.put(key, bytes, { customMetadata: { createdAt: nowIso() } });
+    try {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO external_mail_imports
+             (project_id,id,source,state,actor_id,digest,original_digest,created_at,expires_at,
+              approved_at,reviewed_by,thread_id,message_id,references_json,owns_thread)
+             VALUES(?,?,'direct','approved','mail-ingress',?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(project_id,id) DO UPDATE SET
+               state=CASE WHEN external_mail_imports.state IN ('pending','approved')
+                 AND external_mail_imports.original_digest=excluded.original_digest
+                 THEN 'approved' ELSE NULL END,
+               approved_at=excluded.approved_at,reviewed_by=excluded.reviewed_by,
+               thread_id=excluded.thread_id,message_id=excluded.message_id,
+               references_json=excluded.references_json,owns_thread=excluded.owns_thread`,
+          )
+          .bind(
+            project.id,
+            importId,
+            rawDigest,
+            digest,
+            nowIso(),
+            expires,
+            nowIso(),
+            "mail-ingress",
+            stableThreadId,
+            stableMessageId,
+            privateText(db, JSON.stringify([...(inReplyTo ? [inReplyTo] : []), ...references])),
+            newThread ? 1 : 0,
+          ),
+        ...(newThread
+          ? [
+              support.insertThreadStatement(
+                {
+                  id: stableThreadId,
+                  appId: project.id,
+                  source: "internal",
+                  requesterEmail: recipients[0],
+                  subject: parsed.subject.trim() || "(件名なし)",
+                  at,
+                },
+                true,
+              ),
+            ]
+          : []),
+        support.insertMessageStatement(
+          {
+            id: stableMessageId,
+            threadId: stableThreadId,
+            direction: "outbound",
+            providerMessageId: messageId,
+            inReplyTo,
+            sender,
+            recipient: recipients.join(", "),
+            toAddresses: parsed.toAddresses,
+            ccAddresses: parsed.ccAddresses,
+            bodyText: parsed.bodyText,
+            at,
+          },
+          true,
+        ),
+        ...support.mailSubjectStatements(stableMessageId, stableThreadId, parsed.subject, {
+          conversation: parsed.subject.trim() || "(件名なし)",
+        }),
+        support.touchThreadStatement(stableThreadId, "outbound", at),
+        ...(newThread ? [support.statusStatement(stableThreadId, "pending_user")] : []),
+        ...(newThread
+          ? [
+              db
+                .prepare(
+                  "UPDATE tickets SET category_id='external-outbound',status='WAITING_CUSTOMER',revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM ticket_categories WHERE id='external-outbound' AND is_active=1)",
+                )
+                .bind(stableThreadId),
+            ]
+          : []),
+        new AuditRepository(db).statement({
+          actor: { type: "email", id: "mail-ingress" },
+          action: "mail_outbound.cc_copy_received",
+          targetType: "support_thread",
+          targetId: stableThreadId,
+          metadata: { newThread, length: parsed.bodyText.length },
+        }),
+      ]);
+      const saved = await this.row(project.id, importId);
+      if (saved?.digest !== rawDigest) await this.bucket!.delete(key);
+      if (saved?.state !== "approved" || !saved.thread_id || !saved.message_id)
+        throw new Error("DIRECT_MAIL_COMMIT_UNAVAILABLE");
+      return {
+        kind: "stored",
+        value: {
+          threadId: saved.thread_id,
+          messageId: saved.message_id,
+          duplicate: saved.digest !== rawDigest,
+          newThread: saved.owns_thread === 1,
+        },
+      };
+    } catch (error) {
+      const saved = await this.row(project.id, importId);
+      if (saved?.state === "approved" && saved.thread_id && saved.message_id) {
+        if (saved.digest !== rawDigest) await this.bucket!.delete(key);
+        return {
+          kind: "stored",
+          value: {
+            threadId: saved.thread_id,
+            messageId: saved.message_id,
+            duplicate: true,
+            newThread: saved.owns_thread === 1,
+          },
+        };
+      }
+      await this.bucket!.delete(key);
+      throw error;
+    }
   }
 
   async receive(projectSlug: string, bytes: Uint8Array, operator: string, quarantine: boolean) {
@@ -366,10 +657,56 @@ export class ExternalMailImports {
     );
   }
 
+  private async directImportId(project: string, messageId: string | undefined, bytes: Uint8Array) {
+    const identity = rfcMessageId(messageId) ?? (await sha256Hex(bytes));
+    return `direct-${await sha256Hex(new TextEncoder().encode(`${project}\0${identity}`))}`;
+  }
+
+  private externalRecipients(project: string, original: OriginalMail, envelopeTo: string) {
+    const route = this.resolveMail(project);
+    const excluded = new Set(
+      [
+        envelopeTo,
+        this.env.SUPPORT_EMAIL,
+        this.env.NOREPLY_EMAIL,
+        this.env.REPORT_EMAIL,
+        route.supportEmail,
+        ...(route.senderAddresses ?? []),
+      ]
+        .filter(Boolean)
+        .map((address) => address!.trim().toLowerCase()),
+    );
+    const ownDomains = new Set((route.senderDomains ?? []).map((domain) => domain.toLowerCase()));
+    return [
+      ...new Set(
+        [...original.to, ...original.cc]
+          .map((recipient) => recipient.address.trim().toLowerCase())
+          .filter(
+            (address) =>
+              address && !excluded.has(address) && !ownDomains.has(address.split("@")[1] ?? ""),
+          ),
+      ),
+    ].slice(0, 50);
+  }
+
   private async read(row: Row) {
+    const bytes = await this.readBytes(row);
+    return bytes ? decode(row.source, bytes) : null;
+  }
+
+  private async readBytes(row: Row) {
     if (!this.bucket || row.content_deleted_at || row.expires_at <= nowIso()) return null;
     const object = await this.bucket.get(rawKey(row.project_id, row.id, row.digest));
-    return object ? decode(row.source, new Uint8Array(await object.arrayBuffer())) : null;
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  }
+
+  private authenticatedOperator(project: string, bytes: Uint8Array | null, address: string) {
+    if (!bytes) return false;
+    const normalized = address.trim().toLowerCase();
+    const allowed = (this.resolveMail(project).senderAddresses ?? []).some(
+      (candidate) => candidate.toLowerCase() === normalized,
+    );
+    return allowed && verifyForwardedSender(bytes, normalized).decision === "authenticated";
   }
 
   async approve(
@@ -394,12 +731,23 @@ export class ExternalMailImports {
     const original = row.state === "pending" ? await this.read(row) : null;
     const message = original?.candidates[parsed.data.candidate];
     if (!original || !message) return fail("CONFLICT", "承認できるメール原本がありません。");
+    const direction =
+      row.source === "direct" &&
+      message.from &&
+      this.authenticatedOperator(project, await this.readBytes(row), message.from.address)
+        ? "outbound"
+        : "inbound";
+    if (
+      direction === "outbound" &&
+      !this.externalRecipients(project, message, "").includes(parsed.data.replyTo.toLowerCase())
+    )
+      return fail("VALIDATION_ERROR", "運営者自身や基盤アドレスには取り込めません。");
     const forbidden = [original.forwardedBy, original.manual?.inbox].flatMap((entry) =>
       entry ? [entry.toLowerCase()] : [],
     );
     if (forbidden.includes(parsed.data.replyTo.toLowerCase()))
       return fail("VALIDATION_ERROR", "取り込み元アドレスには返信できません。");
-    return this.commitReview(row, original, message, parsed.data, actor.id);
+    return this.commitReview(row, original, message, parsed.data, actor.id, direction);
   }
 
   private async commitReview(
@@ -408,6 +756,7 @@ export class ExternalMailImports {
     message: OriginalMail,
     input: Review,
     actor: string,
+    direction: "inbound" | "outbound" = "inbound",
   ) {
     const project = row.project_id;
     const db = await this.registry.forProject(project);
@@ -417,10 +766,11 @@ export class ExternalMailImports {
       return notFound("会話");
     if (requested && requested.requester_email.toLowerCase() !== input.replyTo.toLowerCase())
       return fail("CONFLICT", "既存会話の宛先と確認済みの返信先が一致しません。");
-    const category = input.categoryId
+    const categoryId = direction === "outbound" ? "external-outbound" : input.categoryId;
+    const category = categoryId
       ? await db
           .prepare("SELECT id FROM ticket_categories WHERE id=? AND type='INQUIRY' AND is_active=1")
-          .bind(input.categoryId)
+          .bind(categoryId)
           .first()
       : null;
     if (input.categoryId && !category) return notFound("分類");
@@ -498,15 +848,21 @@ export class ExternalMailImports {
         support.insertMessageStatement({
           id: messageId,
           threadId,
-          direction: "inbound",
+          direction,
           providerMessageId: message.messageId,
           inReplyTo: message.inReplyTo,
           sender: message.from?.address,
+          recipient:
+            direction === "outbound"
+              ? this.externalRecipients(project, message, "").join(", ")
+              : undefined,
+          toAddresses: message.to.map(({ address }) => address),
+          ccAddresses: message.cc.map(({ address }) => address),
           bodyText: message.bodyText,
           at,
         }),
         ...support.mailSubjectStatements(messageId, threadId, subject, { conversation: subject }),
-        support.touchThreadStatement(threadId, "inbound", at),
+        support.touchThreadStatement(threadId, direction, at),
         ...(original.manual?.note
           ? [
               support.insertMessageStatement({
@@ -525,17 +881,17 @@ export class ExternalMailImports {
                   `UPDATE tickets SET category_id=?,revision=revision+1 WHERE id=(
            SELECT ticket_id FROM ticket_sources WHERE source_type='support' AND source_id=?)`,
                 )
-                .bind(input.categoryId, threadId),
+                .bind(categoryId, threadId),
             ]
           : []),
         ...writes,
-        mailEvent(db, project, "imported", row.id, threadId),
+        ...(direction === "inbound" ? [mailEvent(db, project, "imported", row.id, threadId)] : []),
         new AuditRepository(db).statement({
           actor: { type: "admin", id: actor },
           action: "mail_import.approved",
           targetType: "support_thread",
           targetId: threadId,
-          metadata: { importId: row.id, messageId, source: row.source },
+          metadata: { importId: row.id, messageId, source: row.source, direction },
         }),
       ]);
       return ok(summary({ ...row, state: "approved", thread_id: threadId, message_id: messageId }));

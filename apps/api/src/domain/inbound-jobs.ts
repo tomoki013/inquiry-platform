@@ -1,5 +1,5 @@
-import { MAX_ATTACHMENT_BYTES } from "@inquiry-platform/core";
-import { parseInboundEmail } from "@inquiry-platform/mail-parser";
+import { MAX_ATTACHMENT_BYTES, ok } from "@inquiry-platform/core";
+import { type ParsedInboundEmail, parseInboundEmail } from "@inquiry-platform/mail-parser";
 import {
   INBOUND_PREFIX,
   persistInboundMail,
@@ -11,6 +11,7 @@ import type { AdminCoreEnv } from "../env";
 import { json } from "../http";
 import type { ProjectFeatures } from "../project-features";
 import { DeliveryError, type DeliveryJobs, type JobRow } from "./delivery-jobs";
+import type { DirectOperatorMailResult } from "./external-mail-imports";
 import { sha256Hex } from "./identity";
 import type { SupportService } from "./support-service";
 
@@ -30,6 +31,12 @@ export class InboundJobs {
     ) => Promise<string>,
     private readonly features?: ProjectFeatures,
     private readonly reviewMail?: (projectSlug: string, bytes: Uint8Array) => Promise<boolean>,
+    private readonly directOperatorMail?: (
+      projectSlug: string,
+      bytes: Uint8Array,
+      parsed: ParsedInboundEmail,
+      envelopeTo: string,
+    ) => Promise<DirectOperatorMailResult | undefined>,
   ) {}
   private async service(projectSlug: string): Promise<string> {
     if (projectSlug) {
@@ -91,22 +98,36 @@ export class InboundJobs {
       throw new DeliveryError("MAIL_PARSE_FAILED");
     }
     if (!parsed.from) throw new DeliveryError("MAIL_SENDER_MISSING");
-    const result = await this.support.ingestInboundEmail(
-      {
-        from: parsed.from,
-        to: payload.to,
-        subject: parsed.subject,
-        bodyText: parsed.bodyText,
-        messageId: parsed.messageId ?? row.id,
-        inReplyTo: parsed.inReplyTo,
-        references: parsed.references,
-        requesterName: parsed.fromName,
-        automated: parsed.automated,
-        recipients: parsed.recipients,
-        ...(payload.projectSlug ? { appSlug: payload.projectSlug } : {}),
-      },
-      { type: "email", id: "mail-ingress" },
-    );
+    const direct = payload.projectSlug
+      ? await this.directOperatorMail?.(
+          payload.projectSlug,
+          new Uint8Array(raw),
+          parsed,
+          payload.to,
+        )
+      : undefined;
+    if (direct?.kind === "held") return () => bucket.delete(payload.key);
+    const result =
+      direct?.kind === "stored"
+        ? ok(direct.value)
+        : await this.support.ingestInboundEmail(
+            {
+              from: parsed.from,
+              to: payload.to,
+              subject: parsed.subject,
+              bodyText: parsed.bodyText,
+              messageId: parsed.messageId ?? row.id,
+              inReplyTo: parsed.inReplyTo,
+              references: parsed.references,
+              requesterName: parsed.fromName,
+              automated: parsed.automated,
+              recipients: parsed.recipients,
+              toAddresses: parsed.toAddresses,
+              ccAddresses: parsed.ccAddresses,
+              ...(payload.projectSlug ? { appSlug: payload.projectSlug } : {}),
+            },
+            { type: "email", id: "mail-ingress" },
+          );
     if (!result.ok) {
       if (result.error.code === "FORBIDDEN") return () => bucket.delete(payload.key);
       if (
@@ -136,7 +157,7 @@ export class InboundJobs {
     for (const [index, attachment] of parsed.attachments.entries()) {
       if (!attachment.bytes.byteLength || attachment.bytes.byteLength > MAX_ATTACHMENT_BYTES)
         continue;
-      const id = await sha256Hex(new TextEncoder().encode(`${row.id}:${index}`));
+      const id = await sha256Hex(new TextEncoder().encode(`${result.value.messageId}:${index}`));
       if (
         await attachmentDb.prepare("SELECT 1 FROM support_attachments WHERE id=?").bind(id).first()
       )
