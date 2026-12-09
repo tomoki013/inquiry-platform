@@ -18,7 +18,7 @@
 
 ## SQL生成と段階適用
 
-Node 24 の組み込み SQLite がschemaをメモリ上で再現する。Cloudflareの認証情報は使わない。
+Node の組み込み SQLite がschemaをメモリ上で再現する。Cloudflareの認証情報は使わない。
 
 ```sh
 node scripts/deploy.mjs /path/to/deployment storage prepare orbit p_product01 > 0020_orbit_prepare.sql

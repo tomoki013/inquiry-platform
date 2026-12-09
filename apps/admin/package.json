@@ -13,14 +13,14 @@
   },
   "dependencies": {
     "@inquiry-platform/core": "workspace:*",
-    "hono": "^4.13.13",
-    "jose": "^6.2.13"
+    "hono": "^5.0.0",
+    "jose": "^6.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.3",
-    "cf": "1.0.0-rc.7",
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "cf": "^1.0.0-rc.9",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5",
-    "wrangler": "^4.171.0"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1"
   }
 }
