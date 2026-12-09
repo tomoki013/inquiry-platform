@@ -47,6 +47,9 @@ const configSchema = z.object({
    * from this deployment's own addresses opens no inquiry and joins none. */
   replyCcSupport: z.union([z.boolean(), z.literal("inquiry")]).default(false),
   replyTicketNumberAt: z.enum(["start", "end"]).optional(),
+  /** Where external mail (a new mail or a reply from the external-mail console)
+   * carries its ticket number in the subject, as `[TK-000123]`. Unset: none. */
+  outboundTicketNumberAt: z.enum(["start", "end"]).optional(),
   /** This project's closing line instead of the deployment's
    * (`Branding.replyClosing`); an empty string means none. */
   replyClosing: z.string().trim().max(200).optional(),
@@ -90,6 +93,7 @@ export interface ProjectMailDelivery {
   inquiryReceiptCopyToNotification?: boolean;
   replyCcSupport?: boolean | "inquiry";
   replyTicketNumberAt?: "start" | "end";
+  outboundTicketNumberAt?: "start" | "end";
   replyClosing?: string;
   receiptClosing?: boolean;
   senderAddresses?: string[];
@@ -165,6 +169,7 @@ export function projectMailResolver(
         parsed.success && parsed.data.inquiryReceiptCopyToNotification,
       replyCcSupport: parsed.success && parsed.data.replyCcSupport,
       replyTicketNumberAt: parsed.success ? parsed.data.replyTicketNumberAt : undefined,
+      outboundTicketNumberAt: parsed.success ? parsed.data.outboundTicketNumberAt : undefined,
       replyClosing: parsed.success ? parsed.data.replyClosing : undefined,
       receiptClosing: parsed.success ? parsed.data.receiptClosing : true,
       senderAddresses: parsed.success ? parsed.data.senderAddresses : [],

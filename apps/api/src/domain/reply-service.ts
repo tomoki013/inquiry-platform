@@ -97,7 +97,7 @@ function receiptSubject(
   return withReceiptNumber(`お問い合わせを受け付けました: ${subject}`, number, at);
 }
 
-function withReceiptNumber(
+export function withReceiptNumber(
   subject: string,
   number: string | undefined,
   at: "start" | "end" | undefined,

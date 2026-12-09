@@ -1293,6 +1293,7 @@ describe("external mail import review", () => {
           apiKeyBinding: "MAIL_API_KEY_ORBIT",
           supportEmail: sender,
           lookupMessageIds: true,
+          outboundTicketNumberAt: "end",
         },
       },
       EXTERNAL_MAIL_IDENTITIES: {
@@ -1359,6 +1360,23 @@ describe("external mail import review", () => {
       headers: { "Message-ID": `<${id}@example.com>` },
       attachments: draft.attachments.map(({ filename, content }) => ({ filename, content })),
     });
+    // The new mail's ticket number is reserved before the first attempt, kept by
+    // the retry and the ticket, and sits at the end of the sent subject only.
+    const ticketNumber = await env.DB.prepare(
+      "SELECT 'TK-' || printf('%06d',seq) AS n FROM ticket_numbers WHERE ticket_id=?",
+    )
+      .bind(id)
+      .first<string>("n");
+    expect(ticketNumber).toMatch(/^TK-\d{6}$/);
+    for (const [, init] of called)
+      expect(JSON.parse(String(init?.body)).subject).toBe(`Business proposal [${ticketNumber}]`);
+    const projectDb = await buildServices(configured, () => {}).registry.forProject(project);
+    expect(
+      await projectDb
+        .prepare("SELECT ticket_number FROM tickets WHERE id=?")
+        .bind(id)
+        .first("ticket_number"),
+    ).toBe(ticketNumber);
     expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({
       ok: true,
       value: [{ state: "sent", threadId: id }],
