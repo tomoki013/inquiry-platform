@@ -118,9 +118,36 @@ export class ExternalMailOutbound {
     );
   }
 
+  /**
+   * The identities with the Project's own sender settings applied: the display
+   * name and signature saved from its console (`app_mail_settings`, the same ones
+   * its replies use) replace the deployment's for the support address. A Project
+   * with none saved keeps the deployment's.
+   */
+  private async sendersFor(project: string) {
+    const identities = this.identitiesFor(project);
+    if (!identities.length) return identities;
+    const own = await this.env.DB.prepare(
+      "SELECT from_name, signature_text FROM app_mail_settings WHERE app_id=?",
+    )
+      .bind(project)
+      .first<{ from_name: string | null; signature_text: string | null }>();
+    if (!own) return identities;
+    const support = normalize(this.delivery(project).supportEmail ?? "");
+    return identities.map((identity) =>
+      normalize(identity.address) === support
+        ? {
+            ...identity,
+            ...(own.from_name?.trim() ? { name: own.from_name.trim() } : {}),
+            ...(own.signature_text?.trim() ? { signature: own.signature_text.trim() } : {}),
+          }
+        : identity,
+    );
+  }
+
   async listIdentities(project: string, scope: Scope, actor: string) {
     if (!this.allowed(project, scope, actor)) return notFound("Project");
-    return ok(this.identitiesFor(project));
+    return ok(await this.sendersFor(project));
   }
 
   private row(project: string, id: string) {
@@ -180,7 +207,7 @@ export class ExternalMailOutbound {
     const parsed = externalMailDraftInput.safeParse(input);
     if (!parsed.success) return validationFailure(parsed.error);
     const draft = parsed.data;
-    const identities = this.identitiesFor(project);
+    const identities = await this.sendersFor(project);
     const identity = identities.find((item) => normalize(item.address) === normalize(draft.from));
     if (!identity) return fail("FORBIDDEN", "選択した送信元を使用できません。");
     const route = this.delivery(project);
@@ -381,9 +408,15 @@ export class ExternalMailOutbound {
   private async snapshotAllowed(project: string, payload: Payload) {
     const identities = this.identitiesFor(project);
     const identity = identities.find((item) => normalize(item.address) === normalize(payload.from));
+    // The draft keeps the name and signature it was saved with; a later edit of
+    // the Project's sender settings does not void it. Everything else must match.
+    const settled = (value: object) => {
+      const { name: _name, signature: _signature, ...rest } = value as Record<string, unknown>;
+      return JSON.stringify(rest);
+    };
     return (
       identity &&
-      JSON.stringify(identity) === JSON.stringify(payload.identity) &&
+      settled(identity) === settled(payload.identity) &&
       payload.providerFingerprint === (await this.fingerprint(project)) &&
       (identities.some((item) => normalize(item.address) === payload.replyTo) ||
         normalize(this.delivery(project).supportEmail ?? "") === payload.replyTo)

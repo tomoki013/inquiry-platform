@@ -275,11 +275,21 @@ export interface AppMailSettings {
    * own and by threads not linked to an app. */
   appId?: string;
   signatureText: string;
+  /** The project's own sender display name; `undefined` uses the deployment's. */
+  fromName?: string;
   updatedAt: string;
 }
 
 export const setAppMailSettingsInputSchema = z.object({
   appId: z.string().min(1).nullable(),
   signatureText: z.string().max(2000),
+  /** One line, at most 80 characters. Empty clears it (the deployment's name is
+   * used); absent leaves the stored name as it is. */
+  fromName: z
+    .string()
+    .trim()
+    .max(80)
+    .regex(/^[^\r\n<>"]*$/)
+    .optional(),
 });
 export type SetAppMailSettingsInput = z.infer<typeof setAppMailSettingsInputSchema>;

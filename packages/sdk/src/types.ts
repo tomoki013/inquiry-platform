@@ -313,6 +313,9 @@ export interface OperatorProject {
   mailConfigured: boolean;
   /** The project's own reply signature; empty means the deployment's is used. */
   signature: string;
+  /** The project's own sender display name (replies and external mail); empty
+   * means the deployment's. Absent from Workers before v0.27.0. */
+  fromName?: string;
 }
 
 /** A reply template owned by one project. Shared deployment templates are not
@@ -465,6 +468,11 @@ export interface ProjectOperatorApi {
   setSignature(
     projectSlug: string,
     signature: string,
+    operator: OperatorRef,
+  ): Promise<IntakeResult<OperatorProject>>;
+  setSender(
+    projectSlug: string,
+    sender: { fromName: string; signature: string },
     operator: OperatorRef,
   ): Promise<IntakeResult<OperatorProject>>;
   listTemplates(
