@@ -240,36 +240,60 @@ export class TemplateRepository {
   async listSettings(): Promise<AppMailSettings[]> {
     const { results } = await this.db
       .prepare(
-        "SELECT app_id, signature_text, updated_at FROM app_mail_settings ORDER BY app_id IS NULL DESC",
+        "SELECT app_id, signature_text, from_name, updated_at FROM app_mail_settings ORDER BY app_id IS NULL DESC",
       )
-      .all<{ app_id: string | null; signature_text: string; updated_at: string }>();
+      .all<{
+        app_id: string | null;
+        signature_text: string;
+        from_name: string | null;
+        updated_at: string;
+      }>();
     return results.map((row) => ({
       appId: row.app_id ?? undefined,
       signatureText: row.signature_text,
+      ...(row.from_name ? { fromName: row.from_name } : {}),
       updatedAt: row.updated_at,
     }));
   }
 
-  async setSettings(appId: string | null, signatureText: string): Promise<AppMailSettings> {
+  /** `fromName`: a string sets it ("" clears it); `undefined` leaves it alone. */
+  async setSettings(
+    appId: string | null,
+    signatureText: string,
+    fromName?: string,
+  ): Promise<AppMailSettings> {
     const at = nowIso();
+    const name = fromName === undefined ? undefined : fromName.trim() || null;
     // No `ON CONFLICT` target here: the uniqueness is an expression index over
     // `COALESCE(app_id, '')`, which SQLite cannot name as a conflict target, so
     // the update-then-insert is written out.
     const updated = await this.db
       .prepare(
-        `UPDATE app_mail_settings SET signature_text = ?, updated_at = ?
+        `UPDATE app_mail_settings SET signature_text = ?, updated_at = ?,
+                from_name = CASE WHEN ? = 1 THEN ? ELSE from_name END
           WHERE COALESCE(app_id, '') = COALESCE(?, '')`,
       )
-      .bind(signatureText, at, appId)
+      .bind(signatureText, at, name === undefined ? 0 : 1, name ?? null, appId)
       .run();
     if ((updated.meta.changes ?? 0) === 0) {
       await this.db
         .prepare(
-          "INSERT INTO app_mail_settings (app_id, signature_text, updated_at) VALUES (?, ?, ?)",
+          "INSERT INTO app_mail_settings (app_id, signature_text, from_name, updated_at) VALUES (?, ?, ?, ?)",
         )
-        .bind(appId, signatureText, at)
+        .bind(appId, signatureText, name ?? null, at)
         .run();
     }
-    return { appId: appId ?? undefined, signatureText, updatedAt: at };
+    const stored = await this.db
+      .prepare(
+        "SELECT from_name FROM app_mail_settings WHERE COALESCE(app_id, '') = COALESCE(?, '')",
+      )
+      .bind(appId)
+      .first<{ from_name: string | null }>();
+    return {
+      appId: appId ?? undefined,
+      signatureText,
+      ...(stored?.from_name ? { fromName: stored.from_name } : {}),
+      updatedAt: at,
+    };
   }
 }

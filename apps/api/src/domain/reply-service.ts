@@ -644,14 +644,21 @@ export class ReplyService {
       if (parsed.data.appId && !(await this.apps.findById(parsed.data.appId))) {
         return notFound("アプリ");
       }
-      const saved = await this.templates.setSettings(parsed.data.appId, parsed.data.signatureText);
+      const saved = await this.templates.setSettings(
+        parsed.data.appId,
+        parsed.data.signatureText,
+        parsed.data.fromName,
+      );
       await this.db.batch([
         this.audit.statement({
           actor,
           action: "mail_settings.updated",
           targetType: parsed.data.appId ? "app" : "system",
           targetId: parsed.data.appId ?? "default",
-          metadata: { length: parsed.data.signatureText.length },
+          metadata: {
+            length: parsed.data.signatureText.length,
+            ...(parsed.data.fromName !== undefined ? { fromName: true } : {}),
+          },
         }),
       ]);
       return ok(saved);

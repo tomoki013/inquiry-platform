@@ -37,6 +37,7 @@ function operator(
     previewReply: entry.previewReply.bind(entry),
     reply: entry.reply.bind(entry),
     setSignature: entry.setSignature.bind(entry),
+    setSender: entry.setSender.bind(entry),
     listTemplates: entry.listTemplates.bind(entry),
     createTemplate: entry.createTemplate.bind(entry),
     updateTemplate: entry.updateTemplate.bind(entry),
@@ -258,6 +259,23 @@ describe("ProjectOperator: changes go through Core's rules", () => {
       "SELECT a.slug FROM app_mail_settings m JOIN apps a ON a.id = m.app_id",
     ).all<{ slug: string }>();
     expect(rows.results.map((row) => row.slug)).toEqual(["orbit"]);
+  });
+
+  it("saves the display name with the signature, keeps it on a signature-only save, and clears it", async () => {
+    const client = createProjectOperatorClient(operator(orbitConsole).api, "orbit");
+    expect(
+      await client.setSender({ fromName: "  Orbit Support  ", signature: "Orbit team" }, person),
+    ).toMatchObject({ ok: true, value: { fromName: "Orbit Support", signature: "Orbit team" } });
+    expect(await client.setSignature("Orbit crew", person)).toMatchObject({
+      ok: true,
+      value: { fromName: "Orbit Support", signature: "Orbit crew" },
+    });
+    expect(
+      await client.setSender({ fromName: 'Orbit <x@evil.example>"', signature: "x" }, person),
+    ).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(await client.setSender({ fromName: "", signature: "Orbit crew" }, person)).toMatchObject(
+      { ok: true, value: { fromName: "" } },
+    );
   });
 });
 

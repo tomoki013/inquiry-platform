@@ -125,6 +125,11 @@ export interface ProjectOperatorClient {
     operator: OperatorRef,
   ): Promise<IntakeResult<OperatorReplyResult>>;
   setSignature(signature: string, operator: OperatorRef): Promise<IntakeResult<OperatorProject>>;
+  /** Display name and signature together (inquiry-platform v0.27.0+). */
+  setSender(
+    sender: { fromName: string; signature: string },
+    operator: OperatorRef,
+  ): Promise<IntakeResult<OperatorProject>>;
   listTemplates(options?: {
     includeInactive?: boolean;
   }): Promise<IntakeResult<OperatorReplyTemplate[]>>;
@@ -176,6 +181,7 @@ export function createProjectOperatorClient(
       call((api) => api.reply(projectSlug, ticketId, reply, operator)),
     setSignature: (signature, operator) =>
       call((api) => api.setSignature(projectSlug, signature, operator)),
+    setSender: (sender, operator) => call((api) => api.setSender(projectSlug, sender, operator)),
     listTemplates: (options) => call((api) => api.listTemplates(projectSlug, options)),
     createTemplate: (input, operator) =>
       call((api) => api.createTemplate(projectSlug, input, operator)),

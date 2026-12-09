@@ -641,6 +641,35 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
     }
   }
 
+  /** The project's sender display name and signature, saved together. Used by
+   * replies and by external mail. An empty name uses the deployment's. */
+  async setSender(
+    projectSlug: string,
+    sender: { fromName: string; signature: string },
+    operator: OperatorRef,
+  ): Promise<Result<OperatorProject>> {
+    const parsed = z.object({ fromName: z.string(), signature: signatureSchema }).safeParse(sender);
+    if (!parsed.success) return validationFailure(parsed.error);
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok) return scoped;
+      const actor = this.actor(scoped.grant, operator);
+      if (!actor) return forbidden;
+      const saved = await this.services.reply.setSettings(
+        {
+          appId: scoped.app.id,
+          signatureText: parsed.data.signature.trim(),
+          fromName: parsed.data.fromName,
+        },
+        actor,
+      );
+      if (!saved.ok) return saved;
+      return { ok: true, value: await this.projectView(scoped.app) };
+    } catch (error) {
+      return internalFailure("operator.setSender", error);
+    }
+  }
+
   async listTemplates(
     projectSlug: string,
     raw: { includeInactive?: boolean } = {},
@@ -769,6 +798,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       name: app.name,
       mailConfigured: this.services.reply.mailConfiguredForApp(app.id),
       signature: own?.signatureText ?? "",
+      fromName: own?.fromName ?? "",
     };
   }
 }
