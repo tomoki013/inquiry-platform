@@ -10,6 +10,6 @@
     "./forward-auth": "./src/forward-auth.ts"
   },
   "dependencies": {
-    "postal-mime": "^4.0.11"
+    "postal-mime": "^4.2.1"
   }
 }
