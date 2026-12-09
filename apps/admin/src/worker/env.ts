@@ -20,6 +20,10 @@ export interface AdminWebEnv {
   /** Console slug to a dedicated, deployment-scoped Core binding. */
   INQUIRY_SHARE_PROJECTS?: Record<string, string>;
   INQUIRY_SHARE_REDEEM?: Pick<AdminCoreStub, "takeInquiryShare">;
+  /** External-mail Project ID → name of a Core binding scoped to that Project
+   * (`EXTERNAL_MAIL_CORE_*`). A console's external-mail requests use it instead of
+   * `ADMIN_CORE`, whose scope belongs to this gateway's own console. */
+  EXTERNAL_MAIL_CORES?: Record<string, string>;
 
   /**
    * The role of anybody Access lets in and `ADMIN_ROLES` does not name.
