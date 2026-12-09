@@ -20,6 +20,7 @@ import type { ProjectRegistry } from "../storage/database";
 import { mailEvent } from "./external-mail-events";
 import { attachmentAllowed } from "./external-mail-files";
 import { notFound, validationFailure } from "./failures";
+import { withReceiptNumber } from "./reply-service";
 import { Scope } from "./scope";
 
 type Draft = z.infer<typeof externalMailDraftInput>;
@@ -601,6 +602,23 @@ export class ExternalMailOutbound {
     if (suppressed) return error("RECIPIENT_SUPPRESSED");
     const to = payload.to[0];
     if (!to) return error("RECIPIENT_MISSING");
+    // The ticket number, when the Project asks for it in the subject. A new mail's
+    // ticket does not exist until it is sent, so its number is reserved now; the
+    // support-thread trigger's INSERT OR IGNORE then keeps the same number, and a
+    // retry of this send finds it again.
+    const numberAt = this.delivery(project).outboundTicketNumberAt;
+    let subject = payload.subject;
+    if (numberAt) {
+      await this.env.DB.prepare("INSERT OR IGNORE INTO ticket_numbers(ticket_id) VALUES(?)")
+        .bind(row.thread_id)
+        .run();
+      const reserved = await this.env.DB.prepare(
+        "SELECT 'TK-' || printf('%06d',seq) AS number FROM ticket_numbers WHERE ticket_id=?",
+      )
+        .bind(row.thread_id)
+        .first<{ number: string }>();
+      subject = withReceiptNumber(payload.subject, reserved?.number, numberAt);
+    }
     const signature = payload.includeSignature ? payload.identity.signature : "";
     const text = signature ? `${payload.bodyText.trimEnd()}\n\n${signature}` : payload.bodyText;
     const messageIdDomain = payload.identity.address.split("@")[1]?.toLowerCase() || "localhost";
@@ -626,7 +644,7 @@ export class ExternalMailOutbound {
       externalDeliveryId: row.id,
       attachments,
       replyTo: payload.replyTo,
-      subject: payload.subject,
+      subject,
       text,
       signatureText: signature,
       idempotencyKey: `external-mail/${project}/${row.id}`,
@@ -683,7 +701,7 @@ export class ExternalMailOutbound {
       db
         .prepare("UPDATE support_messages SET message_id_checked_at=? WHERE id=?")
         .bind(deliveredAt, row.id),
-      ...support.mailSubjectStatements(row.id, row.thread_id, payload.subject, {
+      ...support.mailSubjectStatements(row.id, row.thread_id, subject, {
         conversation: payload.subject,
       }),
       support.touchThreadStatement(row.thread_id, "outbound", deliveredAt),
