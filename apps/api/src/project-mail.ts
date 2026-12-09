@@ -60,6 +60,13 @@ const configSchema = z.object({
    * (`OperatorReply.from`), and domains any of whose addresses may be. All of
    * them count as this deployment's own: mail from them opens no inquiry. */
   senderAddresses: z.array(z.email()).max(50).default([]),
+  /** A Worker Secret holding more sender addresses (JSON array or comma separated),
+   * for addresses that must not appear in a published deployment config, such as
+   * an operator's personal mailbox. Merged into `senderAddresses`. */
+  senderAddressesBinding: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,79}$/)
+    .optional(),
   senderDomains: z
     .array(
       z
@@ -98,6 +105,25 @@ export interface ProjectMailDelivery {
   receiptClosing?: boolean;
   senderAddresses?: string[];
   senderDomains?: string[];
+}
+
+/** Addresses from a named Worker Secret; unreadable or invalid entries are dropped. */
+function secretAddresses(secrets: object, binding: string | undefined): string[] {
+  if (!binding || !Object.hasOwn(secrets, binding)) return [];
+  const value = (secrets as Record<string, unknown>)[binding];
+  if (typeof value !== "string") return [];
+  let list: unknown;
+  try {
+    list = value.trim().startsWith("[") ? JSON.parse(value) : value.split(",");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter((item) => z.email().safeParse(item).success)
+    .slice(0, 50);
 }
 
 /** Whether a project may send a reply from `address`. */
@@ -172,7 +198,12 @@ export function projectMailResolver(
       outboundTicketNumberAt: parsed.success ? parsed.data.outboundTicketNumberAt : undefined,
       replyClosing: parsed.success ? parsed.data.replyClosing : undefined,
       receiptClosing: parsed.success ? parsed.data.receiptClosing : true,
-      senderAddresses: parsed.success ? parsed.data.senderAddresses : [],
+      senderAddresses: parsed.success
+        ? [
+            ...parsed.data.senderAddresses,
+            ...secretAddresses(secrets, parsed.data.senderAddressesBinding),
+          ]
+        : [],
       senderDomains: parsed.success ? parsed.data.senderDomains : [],
     };
     cache.set(appId, delivery);
@@ -181,17 +212,25 @@ export function projectMailResolver(
 }
 
 /** Every support address a project route names: this deployment's own, never a customer's. */
-export function projectSupportAddresses(raw: unknown): string[] {
+export function projectSupportAddresses(raw: unknown, secrets: object = {}): string[] {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   // Read leniently: a route too broken to send with still names our address.
   return Object.values(raw as Record<string, unknown>).flatMap((route) => {
     if (!route || typeof route !== "object") return [];
-    const { supportEmail, senderAddresses } = route as {
+    const { supportEmail, senderAddresses, senderAddressesBinding } = route as {
       supportEmail?: unknown;
       senderAddresses?: unknown;
+      senderAddressesBinding?: unknown;
     };
-    return [supportEmail, ...(Array.isArray(senderAddresses) ? senderAddresses : [])].flatMap(
-      (address) => (typeof address === "string" && address.includes("@") ? [address.trim()] : []),
+    return [
+      supportEmail,
+      ...(Array.isArray(senderAddresses) ? senderAddresses : []),
+      ...secretAddresses(
+        secrets,
+        typeof senderAddressesBinding === "string" ? senderAddressesBinding : undefined,
+      ),
+    ].flatMap((address) =>
+      typeof address === "string" && address.includes("@") ? [address.trim()] : [],
     );
   });
 }

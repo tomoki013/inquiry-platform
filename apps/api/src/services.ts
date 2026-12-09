@@ -175,7 +175,7 @@ function buildLocalServices(
         env.SUPPORT_EMAIL,
         env.NOREPLY_EMAIL,
         env.REPORT_EMAIL,
-        ...projectSupportAddresses(env.PROJECT_MAIL_PROVIDERS),
+        ...projectSupportAddresses(env.PROJECT_MAIL_PROVIDERS, env),
         (await templates.mailSettings(appId).catch(() => undefined))?.supportEmail,
       ];
       const sender = address.trim().toLowerCase();

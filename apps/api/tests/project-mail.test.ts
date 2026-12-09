@@ -237,6 +237,27 @@ describe("a project's listed senders", () => {
     expect(isProjectSender(resolve("unknown"), "team@orbit.example")).toBe(false);
   });
 
+  it("reads extra sender addresses from a named Secret, kept out of the published config", () => {
+    const withSecret = {
+      ...routes,
+      orbit: { ...routes.orbit, senderAddresses: [], senderAddressesBinding: "ORBIT_SENDERS" },
+    };
+    const secrets = { ORBIT_SENDERS: '["owner@mail.example", "not-an-address"]' };
+    const resolve = projectMailResolver(withSecret, secrets, new FakeMailProvider());
+    expect(resolve("orbit").senderAddresses).toEqual(["owner@mail.example"]);
+    expect(projectSupportAddresses(withSecret, secrets)).toContain("owner@mail.example");
+    expect(
+      projectMailResolver(
+        withSecret,
+        { ORBIT_SENDERS: "a@x.example, b@y.example" },
+        new FakeMailProvider(),
+      )("orbit").senderAddresses,
+    ).toEqual(["a@x.example", "b@y.example"]);
+    expect(
+      projectMailResolver(withSecret, {}, new FakeMailProvider())("orbit").senderAddresses,
+    ).toEqual([]);
+  });
+
   it("counts every listed sender as one of this deployment's own addresses", () => {
     expect(projectSupportAddresses(routes)).toEqual([
       "support@orbit.example",
