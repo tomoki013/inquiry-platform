@@ -1274,6 +1274,67 @@ describe("external mail import review", () => {
     ).toBe(0);
   });
 
+  it("sends external mail with the Project's saved display name and signature", async () => {
+    const { project, env } = await setup();
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: crypto.randomUUID() }));
+    const sender = "contact@example.com";
+    const configured = {
+      ...env,
+      MAIL_API_KEY_ORBIT: "mock-only",
+      PROJECT_MAIL_PROVIDERS: {
+        [project]: { apiKeyBinding: "MAIL_API_KEY_ORBIT", supportEmail: sender },
+      },
+      EXTERNAL_MAIL_IDENTITIES: {
+        [project]: [
+          { address: sender, name: "Deployment Name", signature: "Deployment sig", verified: true },
+        ],
+      },
+    };
+    const { registry } = buildServices(configured, () => {});
+    const outbound = new ExternalMailOutbound(configured, registry, fetcher);
+    expect(await outbound.listIdentities(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ name: "Deployment Name", signature: "Deployment sig" }],
+    });
+    await env.DB.prepare(
+      "INSERT INTO app_mail_settings(app_id,signature_text,from_name,updated_at) VALUES(?,?,?,?)",
+    )
+      .bind(project, "Saved sig", "Saved Name", new Date().toISOString())
+      .run();
+    expect(await outbound.listIdentities(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ address: sender, name: "Saved Name", signature: "Saved sig" }],
+    });
+    const id = crypto.randomUUID();
+    const saved = await outbound.saveDraft(
+      project,
+      {
+        id,
+        revision: 0,
+        from: sender,
+        to: ["partner@partner.example.com"],
+        subject: "Hello",
+        bodyText: "Body",
+        includeSignature: true,
+      },
+      Scope.all,
+      reviewer.id,
+    );
+    if (!saved.ok) throw new Error(saved.error.code);
+    // A later edit of the settings does not void the queued draft.
+    await env.DB.prepare("UPDATE app_mail_settings SET from_name='Renamed' WHERE app_id=?")
+      .bind(project)
+      .run();
+    await outbound.send(project, id, saved.value.revision, Scope.all, reviewer.id);
+    await outbound.drain();
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as {
+      from: string;
+      text: string;
+    };
+    expect(body.from).toBe(`Saved Name <${sender}>`);
+    expect(body.text).toContain("Saved sig");
+  });
+
   it("previews, retries an immutable send once, and threads a provider-confirmed reply", async () => {
     const { project, env } = await setup();
     const resultId = crypto.randomUUID();
