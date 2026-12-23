@@ -15,10 +15,16 @@ import { SupportRepository } from "../db/support";
 import type { AdminCoreEnv } from "../env";
 import { privateCipher } from "../privacy/crypto";
 import { privateBucket } from "../privacy/files";
-import { isProjectSender, projectMailResolver } from "../project-mail";
+import {
+  isProjectSender,
+  projectMailResolver,
+  projectSenderDomains,
+  projectSupportAddresses,
+} from "../project-mail";
 import type { ProjectRegistry } from "../storage/database";
 import { mailEvent } from "./external-mail-events";
 import { attachmentAllowed } from "./external-mail-files";
+import { outboundRecipientsAllowed } from "./external-mail-recipients";
 import { notFound, validationFailure } from "./failures";
 import { withReceiptNumber } from "./reply-service";
 import { Scope } from "./scope";
@@ -225,27 +231,25 @@ export class ExternalMailOutbound {
     const bcc = unique(draft.bcc).filter(
       (address) => !to.includes(address) && !cc.includes(address),
     );
-    const recipients = [...to, ...cc, ...bcc];
-    const ownAddresses = new Set(
-      [
-        this.env.SUPPORT_EMAIL,
-        this.env.NOREPLY_EMAIL,
-        this.env.REPORT_EMAIL,
-        route.supportEmail,
-        ...(route.senderAddresses ?? []),
-      ]
-        .filter((address): address is string => Boolean(address))
-        .map(normalize),
-    );
-    const ownDomains = new Set((route.senderDomains ?? []).map((domain) => domain.toLowerCase()));
+    const support = normalize(route.supportEmail ?? "");
+    // Only the Project's support identity is safe to copy automatically.
+    // Other verified operator addresses can have their copies journaled as new mail.
     if (
-      recipients.some(
-        (address) =>
-          identities.some((item) => normalize(item.address) === address) ||
-          ownAddresses.has(address) ||
-          ownDomains.has(address.split("@")[1] ?? "") ||
-          /^import-[a-f0-9]{32,64}@/.test(address),
-      )
+      to.length &&
+      route.replyCcSupport &&
+      support &&
+      normalize(identity.address) === support &&
+      !cc.includes(support)
+    ) {
+      if (cc.length >= 25) return fail("VALIDATION_ERROR", "Cc の宛先は25件までです。");
+      cc.push(support);
+    }
+    if (
+      !this.recipientsAllowed(project, identity.address, {
+        to: draft.to,
+        cc,
+        bcc: draft.bcc,
+      })
     )
       return fail("VALIDATION_ERROR", "取り込み・送信用のアドレスを宛先にできません。");
 
@@ -405,6 +409,31 @@ export class ExternalMailOutbound {
     return ok(view({ ...row, state: "queued", updated_at: at }));
   }
 
+  private recipientsAllowed(
+    project: string,
+    from: string,
+    recipients: Pick<Draft, "to" | "cc" | "bcc">,
+  ) {
+    const route = this.delivery(project);
+    const raw = this.env.PROJECT_MAIL_PROVIDERS;
+    const ownAddresses = [
+      this.env.SUPPORT_EMAIL,
+      this.env.NOREPLY_EMAIL,
+      this.env.REPORT_EMAIL,
+      route.supportEmail,
+      ...(route.senderAddresses ?? []),
+      ...projectSupportAddresses(raw, this.env),
+      ...this.identitiesFor(project).map((identity) => identity.address),
+    ].filter((address): address is string => Boolean(address));
+    return outboundRecipientsAllowed({
+      ...recipients,
+      from,
+      supportEmail: route.supportEmail,
+      ownAddresses,
+      ownDomains: [...(route.senderDomains ?? []), ...projectSenderDomains(raw)],
+    });
+  }
+
   private async snapshotAllowed(project: string, payload: Payload) {
     const identities = this.identitiesFor(project);
     const identity = identities.find((item) => normalize(item.address) === normalize(payload.from));
@@ -418,6 +447,7 @@ export class ExternalMailOutbound {
       identity &&
       settled(identity) === settled(payload.identity) &&
       payload.providerFingerprint === (await this.fingerprint(project)) &&
+      this.recipientsAllowed(project, payload.from, payload) &&
       (identities.some((item) => normalize(item.address) === payload.replyTo) ||
         normalize(this.delivery(project).supportEmail ?? "") === payload.replyTo)
     );
