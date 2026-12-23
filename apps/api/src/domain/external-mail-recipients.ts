@@ -16,9 +16,7 @@ export function outboundRecipientsAllowed(input: {
   const domains = new Set(input.ownDomains.map(normalize));
   const support = normalize(input.supportEmail ?? "");
   const own = (address: string) =>
-    address === support ||
-    addresses.has(address) ||
-    domains.has(address.split("@")[1] ?? "");
+    address === support || addresses.has(address) || domains.has(address.split("@")[1] ?? "");
   const allowed = (value: string, cc: boolean) => {
     const address = normalize(value);
     if (/^import-[a-f0-9]{32,64}@/.test(address)) return false;
