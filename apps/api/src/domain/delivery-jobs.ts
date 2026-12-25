@@ -101,7 +101,7 @@ export class DeliveryJobs {
         this.db
           .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
           SELECT ?,t.service_id,'notification_hub',json_object(
-            'ticketId',t.id,'category',?,'project',s.slug,'ticketNumber',t.ticket_number,
+            'ticketId',t.id,'category',?,'project',s.slug,'projectName',s.name,'ticketNumber',t.ticket_number,
             'ticketUrlTemplate',COALESCE(NULLIF(m.ticket_url_template,''),?)
           ),?,?,? FROM tickets t
           JOIN services s ON s.id=t.service_id
@@ -128,7 +128,7 @@ export class DeliveryJobs {
       this.db
         .prepare(`INSERT OR IGNORE INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
           SELECT ?,t.service_id,'notification_hub',json_object(
-            'ticketId',t.id,'category',?,'project',s.slug,'ticketNumber',t.ticket_number,
+            'ticketId',t.id,'category',?,'project',s.slug,'projectName',s.name,'ticketNumber',t.ticket_number,
             'ticketUrlTemplate',COALESCE(NULLIF(m.ticket_url_template,''),?),
             'event','reply','messageId',?
           ),?,?,? FROM tickets t

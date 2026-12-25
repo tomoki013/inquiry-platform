@@ -100,8 +100,12 @@ describe("Intake: contacts", () => {
       "prism",
       expect.objectContaining({
         kind: "contact.received",
+        title: expect.stringMatching(/^【.+】新しいお問い合わせ$/),
         body: expect.stringMatching(/^TK-.*\nhttps:\/\//),
         requiresAction: true,
+        card: expect.objectContaining({
+          links: [{ label: "管理画面で開く", url: expect.stringMatching(/^https:\/\/.*TK-/) }],
+        }),
       }),
     );
     expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Private|reader@example/);
@@ -153,7 +157,7 @@ describe("Intake: contacts", () => {
       "prism",
       expect.objectContaining({
         id: expect.stringMatching(/^ticket:.+:reply:.+/),
-        title: "新規返信",
+        title: expect.stringMatching(/^【.+】お問い合わせに返信が届きました$/),
         body: expect.stringMatching(/^TK-.*\nhttps:\/\//),
         requiresAction: true,
       }),

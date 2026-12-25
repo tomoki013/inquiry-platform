@@ -2,6 +2,7 @@ import { nowIso } from "@inquiry-platform/core";
 import type { AdminCoreEnv } from "../env";
 import type { ProjectRegistry } from "../storage/database";
 import { sha256Hex } from "./identity";
+import { hubNotice, publishNotice } from "./notification-hub";
 
 type EventKind =
   | "received"
@@ -11,13 +12,13 @@ type EventKind =
   | "send_failed"
   | "bounced";
 
-const titles: Record<EventKind, string> = {
-  received: "新規メール受信",
-  imported: "外部メール取り込み",
-  review_required: "取り込み内容の確認",
-  reply_received: "新規返信",
-  send_failed: "メール送信失敗",
-  bounced: "メールのバウンス",
+const notices: Record<EventKind, { icon?: string; headline: string }> = {
+  received: { headline: "新しいメール" },
+  imported: { headline: "外部メールを取り込みました" },
+  review_required: { headline: "取り込むメールの確認待ち" },
+  reply_received: { headline: "メールに返信が届きました" },
+  send_failed: { icon: "⚠️", headline: "メールを送信できませんでした" },
+  bounced: { icon: "⚠️", headline: "メールが相手に届きませんでした" },
 };
 
 export function mailEvent(
@@ -78,15 +79,21 @@ export async function dispatchExternalMailEvents(env: AdminCoreEnv, registry: Pr
         ? link.href
         : null;
     const id = `external-mail:${await sha256Hex(new TextEncoder().encode(event.id))}`;
-    const response = await hub.publish(event.project_slug, {
-      id,
-      kind: `mail.${event.kind}`,
-      title: titles[event.kind],
-      body: [ticket, event.project_name, url].filter(Boolean).join("\n"),
-      requiresAction: ["review_required", "reply_received", "send_failed", "bounced"].includes(
-        event.kind,
-      ),
-    });
+    const response = await publishNotice(
+      hub,
+      event.project_slug,
+      hubNotice({
+        ...notices[event.kind],
+        id,
+        kind: `mail.${event.kind}`,
+        projectName: event.project_name || event.project_slug,
+        ticketNumber: ticket,
+        url,
+        requiresAction: ["review_required", "reply_received", "send_failed", "bounced"].includes(
+          event.kind,
+        ),
+      }),
+    );
     if (response.status === "accepted" || response.status === "ignored")
       await env.DB.prepare(
         "UPDATE external_mail_events SET delivered_at=? WHERE id=? AND delivered_at IS NULL",
