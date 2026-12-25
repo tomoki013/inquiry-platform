@@ -22,7 +22,21 @@ Project → Intake.submitContact / Intake.submitReport
       └─ notification_hub   : contact.received / report.received（番号と HTTPS リンク）
 
 既存の会話へのメール返信 → Core: D1 batch (message + 配送ジョブ)
-      └─ notification_hub   : mail.reply_received「新規返信」（番号と HTTPS リンク）
+      └─ notification_hub   : mail.reply_received「返信が届きました」（番号と HTTPS リンク）
+```
+
+題名は `【Project 名】新しいお問い合わせ` のように、どの Project の何かを先に書く。同じ内容を表とボタンにした `card` も付け、対応する配信先（Telegram）ではカードで表示する。カードに載せるのも Project 名・受付番号・リンクだけ。`card` を知らない古い通知基盤には、文字だけで送り直す。絵文字は送信失敗・不達の `⚠️` だけに使う。
+
+配送を確かめるときは、テスト通知の配送ジョブを Core の D1 に入れる。次の Cron（5 分ごと）が通常と同じ経路で送る。Ticket は作らず、`notification.test` として届く（`event: "*"` の経路だけが受け取る）。同じ `id` は 1 回だけなので、送り直すときは `id` と `ticketId` の日付を変える。
+
+```sql
+INSERT INTO delivery_jobs(id,service_id,kind,payload,next_attempt_at,created_at,updated_at)
+SELECT 'notify-hub-test-2026-01-01-'||s.slug,s.id,'notification_hub',json_object(
+  'event','test','ticketId','2026-01-01-'||s.slug,'category','inquiry',
+  'project',s.slug,'projectName',s.name,'ticketNumber','TEST',
+  'ticketUrlTemplate',COALESCE(NULLIF(m.ticket_url_template,''),'https://operator.example.com/tickets/{ticketNumber}')
+),strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')
+FROM services s LEFT JOIN app_mail_settings m ON m.app_id=s.id WHERE s.slug IN ('my-app');
 ```
 
 返信の通知は v0.23.0 から。メッセージごとに 1 回で、自動応答（不在通知など）は送らない。外部メールを使う Project（`EXTERNAL_MAIL_OPERATORS`）は、これまでどおり外部メールのイベントとして同じ `mail.reply_received` を送る。通知基盤では `mail.reply_received` の経路を設定すれば受け取れる（`event: "*"` なら設定不要）。
