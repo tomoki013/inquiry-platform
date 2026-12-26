@@ -792,14 +792,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     await this.services.jobs
       .purge()
       .catch(() => console.log(JSON.stringify({ event: "delivery.purge_failed" })));
-    await this.mirrorTickets().catch((error) =>
-      console.log(
-        JSON.stringify({
-          event: "ticket_mirror.failed",
-          error: error instanceof Error ? error.message : "unknown",
-        }),
-      ),
-    );
     await this.services.reports.retryReceipts();
     await this.services.reply
       .retryInquiryReceipts()
@@ -824,6 +816,15 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       );
     }
     await expireReportEvidence(this.env);
+    // Last: it can take a while, and nobody is waiting for it.
+    await this.mirrorTickets().catch((error) =>
+      console.log(
+        JSON.stringify({
+          event: "ticket_mirror.failed",
+          error: error instanceof Error ? error.message : "unknown",
+        }),
+      ),
+    );
   }
 
   override async fetch(request: Request): Promise<Response> {
