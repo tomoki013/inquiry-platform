@@ -63,6 +63,8 @@ export function jobView(row: JobRow): OperatorDeliveryJob {
 // longer made; the hub delivers to operators. Old rows stay readable.
 const NOTIFICATION_CHANNELS = ["email"] as const;
 const MAX_ATTEMPTS = 8;
+/** Of these nothing else keeps a copy, so they are tried until they arrive. */
+const ENDLESS: readonly JobKind[] = ["report_forward", "report_receipt", "report_reply"];
 const LEASE_MS = 10 * 60_000;
 export class DeliveryJobs {
   constructor(
@@ -165,9 +167,9 @@ export class DeliveryJobs {
       token = newId();
     const exhausted = await this.db
       .prepare(
-        `UPDATE delivery_jobs SET state='failed',last_error='LEASE_EXPIRED',lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND state='running' AND lease_until<=? AND attempts>=? RETURNING *`,
+        `UPDATE delivery_jobs SET state='failed',last_error='LEASE_EXPIRED',lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND state='running' AND lease_until<=? AND attempts>=? AND kind NOT IN (${ENDLESS.map(() => "?").join(",")}) RETURNING *`,
       )
-      .bind(at, id, at, MAX_ATTEMPTS)
+      .bind(at, id, at, MAX_ATTEMPTS, ...ENDLESS)
       .first<JobRow>();
     if (exhausted) {
       if (exhausted.kind !== "failure_alert")
@@ -200,13 +202,17 @@ export class DeliveryJobs {
         error instanceof DeliveryError && /^[A-Z_]{1,64}$/.test(error.code)
           ? error.code
           : "INTERNAL_ERROR";
-      const next = new Date(now + Math.min(60, 2 ** (row.attempts - 1)) * 60_000).toISOString();
+      const next = new Date(
+        now + Math.min(60, 2 ** Math.min(row.attempts - 1, 6)) * 60_000,
+      ).toISOString();
       const failed = await this.db
         .prepare(
           `UPDATE delivery_jobs SET state=?,last_error=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND lease_token=?`,
         )
         .bind(
-          row.attempts >= MAX_ATTEMPTS || code === "MAIL_EXPIRED" ? "failed" : "queued",
+          (row.attempts >= MAX_ATTEMPTS && !ENDLESS.includes(row.kind)) || code === "MAIL_EXPIRED"
+            ? "failed"
+            : "queued",
           code,
           next,
           at,

@@ -237,6 +237,25 @@ Service Binding は相手の Worker が存在しないと作れないので、�
 
 ロールバックは直前の tag で `deploy all`。migration は forward-only で、古いコードは新しい列・表を無視するので D1 は戻さない。
 
+## 通報を別の通報基盤で審査する
+
+Project ごとに、新しい通報を独立した通報基盤へ渡せる。Project 側の変更は要らない（`Intake.submitReport` と証拠の送り方は同じ）。
+
+| 設定 | 値 |
+|---|---|
+| `MODERATION`（`bindings.worker`） | 通報基盤の Worker。`props` は受付だけを許す |
+| `PROJECT_FEATURES.<service id>.moderationPlatform` | `true` で、その Project の新しい通報を渡す。既定は `false` |
+| 通報基盤側の binding | この Worker の `ReporterMail`。`props` は `{ caller, projects }` |
+
+- この基盤に残るのは、通報者のアドレスとメールだけ（`forwarded_reports` / `reporter_messages`）。通報の内容・証拠・審査・受付番号は通報基盤とチケット基盤が持つ
+- 渡す前に `delivery_jobs` へ残すので、通報基盤が止まっていても受け付ける。`report_forward` / `report_receipt` / `report_reply` は届くまで再試行する
+- 証拠は預からない。通報基盤が受け取れないときは 503 を返すので、呼び出し側が送り直す
+- 通報者の返信と添付は、送信者が通報者本人と一致したものだけを通報基盤に伝える
+- 切り替え前の通報は、この基盤で最後まで扱う。設定を戻しても、渡した通報は通報基盤に残る
+- `ProjectOperator` と `AdminCore` には、渡した通報は出ない。**審査する画面を用意してから切り替える**
+
+有効にする前に migration `0032_moderation_platform.sql` を適用する。適用前にこの版の Worker を出すと、通報の受付が失敗する。
+
 ## Held contacts
 
 D1 が書き込めない間も、`Intake.submitContact` は問い合わせを受け付ける。Core の Durable Object `HeldContacts` が暗号化して保存し（鍵は `PII_ENCRYPTION_KEYS`）、復旧後に同じ `idempotencyKey` で登録し直す。二重の Ticket にはならない。Project 側の実装は要らない。

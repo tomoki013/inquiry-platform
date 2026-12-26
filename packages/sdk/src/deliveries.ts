@@ -9,7 +9,11 @@ export interface OperatorDeliveryJob {
     | "notification_discord"
     | "notification_hub"
     | "inbound_email"
-    | "failure_alert";
+    | "failure_alert"
+    /** To the moderation platform, for a project whose reports it decides. */
+    | "report_forward"
+    | "report_receipt"
+    | "report_reply";
   state: "queued" | "running" | "failed" | "completed";
   attempts: number;
   lastError: string | null;
