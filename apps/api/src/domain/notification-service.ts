@@ -91,6 +91,9 @@ const categoryNoun: Record<TicketNotificationCategory, string> = {
   report: "通報",
 };
 
+/** One rule for every operator mail, so a mailbox can sort them: 【service・kind】what. */
+const operatorSubject = (app: string, kind: string, what: string) => `【${app}・${kind}】${what}`;
+
 /**
  * The operator mail, rendered from the event and nothing else.
  *
@@ -107,7 +110,7 @@ export function renderTicketNotificationMail(
   return {
     to: config.to,
     from: config.from,
-    subject: `${noun} #${event.ticketNumber}`,
+    subject: operatorSubject(event.app, noun, `#${event.ticketNumber}`),
     text: [
       `種別: ${noun}`,
       `対象アプリ: ${event.app}`,
@@ -239,7 +242,7 @@ export class NotificationService {
     const result = await mail.sendAdminNotification({
       to: config.notifyEmail,
       from: config.from,
-      subject: "処理の失敗",
+      subject: operatorSubject(project?.name ?? "Support", "障害", "処理の失敗"),
       text: [
         `種別: ${job.kind}`,
         `対象アプリ: ${project?.name ?? "Support"}`,

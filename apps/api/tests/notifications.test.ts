@@ -58,7 +58,7 @@ describe("ticket notifications carry a reference, never content", () => {
     const mail = h.mail.sent[0] as NonNullable<(typeof h.mail.sent)[0]>;
     expect(mail.to).toBe("operator@example.com");
     expect(mail.from).toBe("Example Support <notification@example.com>");
-    expect(mail.subject).toBe(`お問い合わせ #${ticketNumber}`);
+    expect(mail.subject).toBe(`【orbit・お問い合わせ】#${ticketNumber}`);
     expect(mail.text).toContain(`Ticket ID: #${ticketNumber}`);
     expect(mail.text).toContain(`https://operator.example.com/tickets/${ticketNumber}`);
     expect(mail.text).toContain("対象アプリ: orbit");
@@ -176,7 +176,7 @@ describe("ticket notifications carry a reference, never content", () => {
     // the one addressed to the operator.
     const alert = h.mail.sent.find((mail) => mail.to === "operator@example.com");
     expect(alert).toBeDefined();
-    expect(alert?.subject).toMatch(/^通報 #TK-\d{6}$/);
+    expect(alert?.subject).toMatch(/^【orbit・通報】#TK-\d{6}$/);
     expect(alert?.text).toContain("種別: 通報");
     for (const secret of [
       "harassment",
@@ -228,7 +228,7 @@ describe("notification failure is not ticket failure", () => {
       "対象アプリ: orbit",
       "リンク: https://operator.example.com",
     ]);
-    expect(mail.subject).toBe("処理の失敗");
+    expect(mail.subject).toBe("【orbit・障害】処理の失敗");
     expect(mail.text).not.toContain("private-job-id");
     for (const secret of secrets) expect(mail.text).not.toContain(secret);
   });
