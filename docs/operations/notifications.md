@@ -19,7 +19,10 @@ Core → NOTIFICATION_HUB = 新着イベント。配信先は通知基盤が決�
 Project → Intake.submitContact / Intake.submitReport
   → Core: D1 batch (ticket + message + audit + 配送ジョブ)
       ├─ notification_email : 番号 + 種別 + Project 名 + リンク
-      └─ notification_hub   : contact.received / report.received（番号と HTTPS リンク）
+      └─ notification_hub   : contact.received / contact.received_by_mail / report.received（番号と HTTPS リンク）
+
+配送ジョブの失敗
+      └─ メール、または notification_hub の delivery.failed（処理の種類と管理画面のリンク）
 
 既存の会話へのメール返信 → Core: D1 batch (message + 配送ジョブ)
       └─ notification_hub   : mail.reply_received「返信が届きました」（番号と HTTPS リンク）
@@ -42,6 +45,16 @@ FROM services s LEFT JOIN app_mail_settings m ON m.app_id=s.id WHERE s.slug IN (
 返信の通知は v0.23.0 から。メッセージごとに 1 回で、自動応答（不在通知など）は送らない。外部メールを使う Project（`EXTERNAL_MAIL_OPERATORS`）は、これまでどおり外部メールのイベントとして同じ `mail.reply_received` を送る。通知基盤では `mail.reply_received` の経路を設定すれば受け取れる（`event: "*"` なら設定不要）。
 
 通知失敗は Ticket 作成を失敗させない。配送ジョブは Ticket と同じ batch で積み、失敗したら再試行する（[配送・受信処理の復旧](delivery-jobs.md)）。再送された受付は既存 Ticket を返し、通知も 1 回だけ送る。
+
+### 運用者メールを通知基盤へ移す
+
+`PROJECT_FEATURES` の `notifyEmail` が、Project ごとの切り替え。`inquiry` と `report` の両方を `false` にすると、Core はその Project の運用者へメールを送らない。新着は通知基盤のイベントだけになり、処理の失敗も `delivery.failed` として通知基盤へ送る。
+
+1. 通知基盤に、その Project の `contact.received`・`report.received`・`delivery.failed` をメールの配信先へ送る経路を作る
+2. すぐに `notifyEmail` を `false` にしてデプロイする。1 と 2 の間だけ、新着のメールが両方から届く
+3. 戻すときは `notifyEmail` を `true` にし、1 の経路を無効にする
+
+メールで届いた問い合わせは `contact.received_by_mail` になる。受信メールを運用者へ転送している Project では、この経路を作らない。同じ問い合わせが 2 通届くのを防ぐため。`contact.received` だけを指定した既存の経路は、メールからの新着を受け取らなくなるので、必要なら経路を足す。
 
 ## API 契約
 

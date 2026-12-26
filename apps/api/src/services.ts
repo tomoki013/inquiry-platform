@@ -105,7 +105,13 @@ function buildLocalServices(
       )
         .bind(payload.jobId, payload.generation)
         .first<{ id: string; service_id: string; kind: string; generation: number }>();
-      if (original && !(await notifications.failureAlert(original)))
+      // One switch per project moves all of its operator mail to the hub.
+      const mailed = (["inquiry", "report"] as const).some((kind) => {
+        const config = features(row.service_id, kind);
+        return config.enabled && config.notifyEmail;
+      });
+      const hub = mailed ? undefined : env.NOTIFICATION_HUB;
+      if (original && !(await notifications.failureAlert(original, hub)))
         throw new DeliveryError("ALERT_DELIVERY_FAILED");
       return;
     }
@@ -133,7 +139,10 @@ function buildLocalServices(
       ...ref,
       hub:
         config.enabled && env.NOTIFICATION_HUB
-          ? { fallbackTicketUrlTemplate: ticketUrlTemplate }
+          ? {
+              fallbackTicketUrlTemplate: ticketUrlTemplate,
+              byMail: ref.channels?.email === false,
+            }
           : undefined,
       channels: {
         email: config.enabled && config.notifyEmail && ref.channels?.email !== false,

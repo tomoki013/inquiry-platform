@@ -150,7 +150,7 @@ describe("Intake: contacts", () => {
     await Promise.all(pending);
 
     expect(publish.mock.calls.map(([, event]) => (event as { kind: string }).kind)).toEqual([
-      "contact.received",
+      "contact.received_by_mail",
       "mail.reply_received",
     ]);
     expect(publish).toHaveBeenLastCalledWith(
@@ -163,6 +163,43 @@ describe("Intake: contacts", () => {
       }),
     );
     expect(JSON.stringify(publish.mock.calls)).not.toMatch(/Private|reader@example/);
+  });
+
+  it("reports a failed job to the hub once the project's operator mail is off", async () => {
+    const publish = vi.fn(async (_project: string, _event: object) => ({ status: "accepted" }));
+    const slug = "prism";
+    const id = await testEnv.DB.prepare("SELECT id FROM services WHERE slug=?")
+      .bind(slug)
+      .first<string>("id");
+    if (!id) throw new Error("no project");
+    const at = "1970-01-01T00:00:00.000Z";
+    const add = testEnv.DB.prepare(
+      "INSERT INTO delivery_jobs(id,service_id,kind,state,payload,last_error,next_attempt_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+    );
+    const run = async (name: string, notifyEmail: boolean) => {
+      await add.bind(name, id, "inbound_email", "failed", "{}", "BROKEN", at, at, at).run();
+      const features = { inquiry: { notifyEmail }, report: { notifyEmail: false } };
+      const env = {
+        ...testEnv,
+        NOTIFICATION_HUB: { publish },
+        PROJECT_FEATURES: { [id]: features },
+      };
+      await buildServices(env, () => {}).jobs.drain();
+    };
+    await run("job-one", true);
+    expect(publish).not.toHaveBeenCalled();
+    await run("job-two", false);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(
+      slug,
+      expect.objectContaining({
+        id: "delivery-failed:job-two:0",
+        kind: "delivery.failed",
+        title: expect.stringMatching(/^⚠️【.+】処理に失敗しました$/),
+        body: expect.stringMatching(/^https:\/\/[^/]+\/$/),
+        requiresAction: true,
+      }),
+    );
   });
 
   it("returns the first ticket for a retried key", async () => {
