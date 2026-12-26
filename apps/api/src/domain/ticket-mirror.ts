@@ -60,6 +60,8 @@ const profile = (
     "priority",
     "notes",
     "nextAction",
+    // Read-only over there, until people work on them there.
+    "copied",
     own,
     ...(["sla", "assignment", "classification", "relations"] as const).filter((name) => used[name]),
   ],

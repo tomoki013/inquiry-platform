@@ -114,7 +114,7 @@ it("adds its own kinds to a project and keeps what was there", async () => {
     name: "Named there",
     profiles: {
       incident,
-      inquiry: { workflow: "standard" },
+      inquiry: { workflow: "standard", features: expect.arrayContaining(["copied"]) },
       report: { features: expect.arrayContaining(["sourceDecides"]) },
     },
   });
