@@ -53,7 +53,7 @@ export interface ModerationPlatform {
   }): Promise<PlatformResult<unknown>>;
   fetch(request: Request): Promise<Response>;
 }
-type PlatformResult<T> =
+export type PlatformResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: string; message: string } };
 interface PlatformReceipt {

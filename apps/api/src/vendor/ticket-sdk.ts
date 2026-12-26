@@ -327,6 +327,17 @@ export interface V1Import {
 export interface TicketAdmin {
   /** Repeatable until the ticket is first changed here, then `diverged`. */
   importV1(input: V1Import): Promise<Result<{ id: string; outcome: "imported" | "diverged" }>>;
+  /**
+   * Makes the caller `to` the source of an imported ticket of this caller: its
+   * `open` and `notify` with the same `ref` mean this ticket from then on.
+   */
+  handOver(input: {
+    project: string;
+    kind: TicketKind;
+    ref: string;
+    to: string;
+    url?: string | null;
+  }): Promise<Result<{ id: string; number: string }>>;
   putProject(input: Project): Promise<Result<Project>>;
 }
 
@@ -366,6 +377,7 @@ export function createHttpClient(
     relate: call("relate"),
     merge: call("merge"),
     importV1: call("importV1"),
+    handOver: call("handOver"),
     putProject: call("putProject"),
   };
 }
