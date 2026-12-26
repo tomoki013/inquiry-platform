@@ -374,6 +374,40 @@ describe("partitioned entrypoints", () => {
     }
   });
 
+  it("copies tickets out of each project's own tables", async () => {
+    const { entry } = bind(Intake, ["orbit", "prism"]);
+    for (const slug of ["orbit", "prism"]) {
+      expect((await entry.submitContact(contact(slug))).ok).toBe(true);
+      expect((await entry.submitReport(report(slug))).ok).toBe(true);
+    }
+    const sent: Array<{ project: string; channel: string }> = [];
+    const apps = await db.prepare("SELECT id,slug FROM apps").all<{ id: string; slug: string }>();
+    const services = buildServices(
+      {
+        ...testEnv,
+        TICKET_PROJECTS: Object.fromEntries(
+          apps.results.map(({ id, slug }) => [id, { project: slug, name: slug }]),
+        ),
+        TICKET_PLATFORM: {
+          describe: async () => ({ ok: false, error: { code: "NOT_FOUND", message: "" } }),
+          putProject: async () => ({ ok: true, value: null }),
+          importV1: async ({ project, channel }: { project: string; channel: string }) => {
+            sent.push({ project, channel });
+            return { ok: true, value: { outcome: "imported" } };
+          },
+        },
+      } as never,
+      () => {},
+    );
+    await services.mirror.run();
+    await services.mirror.run();
+    expect(sent.map(({ project, channel }) => `${project} ${channel}`).sort()).toEqual([
+      "orbit report",
+      "orbit web_form",
+      "prism report",
+      "prism web_form",
+    ]);
+  });
   it("enforces props, ID isolation, listing pagination, notes, audit and old ProjectOperator methods", async () => {
     const one = bind(Intake, ["orbit"]);
     const two = bind(Intake, ["prism"]);
