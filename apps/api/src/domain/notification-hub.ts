@@ -10,6 +10,8 @@ const ticketNotice = z.strictObject({
   category: z.enum(["inquiry", "report"]),
   ticketNumber: z.string().regex(/^[a-zA-Z0-9-]{1,40}$/),
   ticketUrlTemplate: z.string(),
+  /** The person wrote by mail. Absent or 0: through a form. */
+  byMail: z.union([z.literal(0), z.literal(1)]).optional(),
   /** Absent: the ticket was created. `reply`: the person wrote again.
    * `test`: an operator checks the delivery; there is no ticket. */
   event: z.enum(["reply", "test"]).optional(),
@@ -106,10 +108,35 @@ export async function publishNotice(hub: NotificationHub, project: string, event
   return hub.publish(project, text);
 }
 
+/** A delivery job failed. Its kind and the console, never what it carried. */
+export async function publishFailureNotice(
+  hub: NotificationHub,
+  job: { id: string; generation: number; kind: string },
+  project: { slug: string; name: string; consoleUrl: string },
+): Promise<boolean> {
+  const url = URL.parse(project.consoleUrl);
+  const response = await publishNotice(
+    hub,
+    project.slug,
+    hubNotice({
+      id: `delivery-failed:${job.id}:${job.generation}`,
+      kind: "delivery.failed",
+      icon: "⚠️",
+      headline: "処理に失敗しました",
+      note: `失敗した処理: ${job.kind}`,
+      projectName: project.name || project.slug,
+      ticketNumber: null,
+      url: url?.protocol === "https:" ? url.href : null,
+      requiresAction: true,
+    }),
+  );
+  return ["accepted", "ignored"].includes(response.status);
+}
+
 export async function publishTicketNotice(hub: NotificationHub, payload: unknown): Promise<void> {
   const parsed = ticketNotice.safeParse(payload);
   if (!parsed.success) throw new DeliveryError("HUB_INVALID_NOTICE");
-  const { project, ticketId, category, ticketNumber, ticketUrlTemplate, event, messageId } =
+  const { project, ticketId, category, ticketNumber, ticketUrlTemplate, event, messageId, byMail } =
     parsed.data;
   const projectName = parsed.data.projectName?.trim() || project;
   if (event === "reply" && !messageId) throw new DeliveryError("HUB_INVALID_NOTICE");
@@ -145,7 +172,13 @@ export async function publishTicketNotice(hub: NotificationHub, payload: unknown
           : {
               ...common,
               id: `ticket:${ticketId}`,
-              kind: inquiry ? "contact.received" : "report.received",
+              // Its own kind, so a mailbox that already gets the mail itself
+              // need not be told about it again.
+              kind: !inquiry
+                ? "report.received"
+                : byMail
+                  ? "contact.received_by_mail"
+                  : "contact.received",
               headline: inquiry ? "新しいお問い合わせ" : "新しい通報",
             },
     ),

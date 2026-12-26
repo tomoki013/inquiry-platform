@@ -12,6 +12,7 @@ import type { BaseMail, MailProvider } from "@inquiry-platform/notification/mail
 import type { AuditRepository } from "../db/audit";
 import type { NotificationRepository } from "../db/notifications";
 import { internalFailure, validationFailure } from "./failures";
+import { type NotificationHub, publishFailureNotice } from "./notification-hub";
 
 /**
  * What a ticket-creating service hands the notifier: an id and a kind.
@@ -29,7 +30,7 @@ export interface TicketCreatedRef {
    * mail itself. Every other operator channel (Telegram, Discord) belongs to
    * the notification hub, reached through `hub`. */
   channels?: { email?: boolean };
-  hub?: { fallbackTicketUrlTemplate: string };
+  hub?: { fallbackTicketUrlTemplate: string; byMail?: boolean };
 }
 
 /**
@@ -221,24 +222,25 @@ export class NotificationService {
       (await this.repo.emailWanted())
     );
   }
-  async failureAlert(job: {
-    id: string;
-    service_id: string;
-    kind: string;
-    generation: number;
-  }): Promise<boolean> {
+  /** By mail, or through `hub` for a project whose operator mail the hub sends. */
+  async failureAlert(
+    job: { id: string; service_id: string; kind: string; generation: number },
+    hub?: NotificationHub,
+  ): Promise<boolean> {
     const event = { appId: job.service_id } as TicketNotificationEvent;
     const config = await this.resolved(event);
-    if (config.emailEnabled === false || !config.notifyEmail) return true;
-    const mail = config.mail ?? this.mail;
-    if (!mail.configured) return false;
     const project = await this.db
-      .prepare("SELECT name FROM services WHERE id=?")
+      .prepare("SELECT slug,name FROM services WHERE id=?")
       .bind(job.service_id)
-      .first<{ name: string }>();
+      .first<{ slug: string; name: string }>();
     const link = new URL(
       (config.ticketUrlTemplate ?? this.config.ticketUrlTemplate).replaceAll("{ticketNumber}", ""),
     ).origin;
+    if (hub)
+      return project ? publishFailureNotice(hub, job, { ...project, consoleUrl: link }) : true;
+    if (config.emailEnabled === false || !config.notifyEmail) return true;
+    const mail = config.mail ?? this.mail;
+    if (!mail.configured) return false;
     const result = await mail.sendAdminNotification({
       to: config.notifyEmail,
       from: config.from,
