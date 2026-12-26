@@ -166,8 +166,9 @@ export interface Ticket {
   next_action_at: string | null;
   revision: number;
   merged_into: string | null;
-  sla_ack_minutes: number;
-  sla_response_minutes: number;
+  /** `null`: this ticket has no such goal. */
+  sla_ack_minutes: number | null;
+  sla_response_minutes: number | null;
   sla_resolution_minutes: number | null;
   sla_state: SlaState;
   report_id: string | null;
@@ -182,6 +183,10 @@ export interface Ticket {
    * when no mail has gone either way on a form submission, or there is no
    * conversation. */
   mail_subject?: string | null;
+  /** Who last acknowledged it. Only on a ticket the ticket platform holds. */
+  acknowledged_by?: string | null;
+  /** Where the original is worked on, when that is another system's console. */
+  url?: string | null;
 }
 export interface TicketMessage {
   id: string;

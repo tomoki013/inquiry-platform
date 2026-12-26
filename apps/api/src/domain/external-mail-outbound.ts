@@ -676,7 +676,8 @@ export class ExternalMailOutbound {
         .bind(row.thread_id)
         .run();
       const reserved = await this.env.DB.prepare(
-        "SELECT 'TK-' || printf('%06d',seq) AS number FROM ticket_numbers WHERE ticket_id=?",
+        // An inquiry the ticket platform holds has its number from there.
+        "SELECT COALESCE((SELECT number FROM ticket_links l WHERE l.ticket_id=n.ticket_id),'TK-' || printf('%06d',seq)) AS number FROM ticket_numbers n WHERE ticket_id=?",
       )
         .bind(row.thread_id)
         .first<{ number: string }>();

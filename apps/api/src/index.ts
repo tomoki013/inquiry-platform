@@ -114,7 +114,11 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   }
 
   private ticketIn(ref: unknown) {
-    return this.scope().then((s) => typeof ref === "string" && s.ticket(this.services.db, ref));
+    return this.scope().then(
+      async (s) =>
+        typeof ref === "string" &&
+        ((await s.ticket(this.services.db, ref)) || (s.limited && (await this.tickets.has(ref)))),
+    );
   }
   private reportIn(id: unknown) {
     return this.scope().then((s) => typeof id === "string" && s.report(this.services.db, id));
@@ -637,11 +641,25 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   async listApps(input: unknown): Promise<Result<AppSummary[]>> {
     const scope = await this.scope();
     const listed = await this.services.apps.list(input);
-    if (!listed.ok || !scope.limited) return listed;
-    return ok(listed.value.filter((app) => scope.has(app.id)));
+    if (!listed.ok) return listed;
+    return ok(await this.counted(listed.value.filter((app) => scope.has(app.id))));
   }
   getApp(appId: string): Promise<Result<AppDetail>> {
-    return this.within(this.appIn(appId), "アプリ", () => this.services.apps.detail(appId));
+    return this.within(this.appIn(appId), "アプリ", async () => {
+      const app = await this.services.apps.detail(appId);
+      return app.ok ? ok((await this.counted([app.value]))[0] ?? app.value) : app;
+    });
+  }
+  /** With the inquiries the ticket platform holds counted there. */
+  private async counted<T extends AppSummary>(apps: T[]): Promise<T[]> {
+    try {
+      const there = await this.tickets.unfinished(apps.map((app) => app.id));
+      return apps.map((app) => ({ ...app, openSupport: there.get(app.id) ?? app.openSupport }));
+    } catch (error) {
+      // The rest of the page does not depend on this number.
+      internalFailure("apps.count", error);
+      return apps;
+    }
   }
 
   getAppFeatures(appId: string) {
@@ -729,7 +747,15 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
 
   async getDashboard(): Promise<Result<DashboardSummary>> {
     if (this.env.ENABLE_DASHBOARD === "false") return fail("FORBIDDEN", "集計機能は無効です。");
-    return this.services.dashboard.summary(await this.scope());
+    const scope = await this.scope();
+    const summary = await this.services.dashboard.summary(scope);
+    if (!summary.ok) return summary;
+    const apps = await this.services.apps.list({});
+    if (!apps.ok) return apps;
+    const own = apps.value.filter((app) => scope.has(app.id));
+    const total = (list: AppSummary[]) => list.reduce((sum, app) => sum + app.openSupport, 0);
+    const openSupport = summary.value.openSupport - total(own) + total(await this.counted(own));
+    return ok({ ...summary.value, openSupport });
   }
 
   /**
@@ -752,9 +778,12 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
 
   /** Copies changed tickets every run, and once an hour checks that both sides agree. */
   private async mirrorTickets(): Promise<void> {
-    const { mirror, tickets } = this.services;
+    const { mirror, tickets, handoff } = this.services;
+    await handoff.flush();
+    const copied = await mirror.run();
+    await handoff.advance(mirror);
     // Comparing while tickets are still on their way would only report those.
-    if (!(await mirror.run()) || new Date().getUTCMinutes() >= 5) return;
+    if (!copied || new Date().getUTCMinutes() >= 5) return;
     await mirror.compare(async (service_id, query) => {
       const page = await tickets.list({ ...query, service_id });
       if (!page.ok) throw new Error(page.error.code);
@@ -812,13 +841,15 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
         .drain()
         .catch(() => console.log(JSON.stringify({ event: "mail_outbound.drain_failed" })));
     }
-    await dispatchExternalMailEvents(this.env, this.services.registry).catch(() =>
-      console.log(JSON.stringify({ event: "mail_events.dispatch_failed" })),
-    );
+    await dispatchExternalMailEvents(this.env, this.services.registry, (project, ticket) =>
+      this.services.handoff.number(project, ticket),
+    ).catch(() => console.log(JSON.stringify({ event: "mail_events.dispatch_failed" })));
     if (this.env.EXTERNAL_MAIL_RETENTION_DAYS !== undefined) {
-      await expireExternalMailBodies(this.env, this.services.registry).catch(() =>
-        console.log(JSON.stringify({ event: "mail_retention.expiry_failed" })),
-      );
+      await expireExternalMailBodies(
+        this.env,
+        this.services.registry,
+        await this.services.handoff.switched().catch(() => new Map()),
+      ).catch(() => console.log(JSON.stringify({ event: "mail_retention.expiry_failed" })));
     }
     await expireReportEvidence(this.env);
     // Last: it can take a while, and nobody is waiting for it.

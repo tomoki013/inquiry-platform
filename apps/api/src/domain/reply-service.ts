@@ -21,6 +21,7 @@ import {
   saveSupportDraftInputSchema,
   sendSupportReplyInputSchema,
   setAppMailSettingsInputSchema,
+  type Ticket,
   unresolvedVariables,
   updateReplyTemplateInputSchema,
 } from "@inquiry-platform/core";
@@ -123,6 +124,15 @@ export interface ReplyAddresses {
   resolve?: (appId: string | undefined) => Promise<ProjectMailSettings>;
   delivery?: (appId: string | undefined) => ProjectMailDelivery;
   features?: ProjectFeatures;
+  /** For projects whose tickets another platform holds. Each answers
+   * `null`/`undefined` for a ticket of ours. */
+  tickets?: {
+    forReply(threadId: string): Promise<{ ticket: Ticket | null } | null>;
+    number(appId: string | null, threadId: string): Promise<string | null | undefined>;
+    change(raw: unknown, actor: ActorRef): Promise<Result<unknown>>;
+    /** Something was sent on a conversation of this project. */
+    sent(appId: string | null): void;
+  };
 }
 
 /**
@@ -431,7 +441,7 @@ export class ReplyService {
         .bind(threadId, threadId)
         .first();
       if (answered) return;
-      const number = await this.ticketNumber(threadId);
+      const number = await this.ticketNumber(thread.app_id, threadId);
       if (route?.ticketNumberReceipt && !number) {
         throw new Error("inquiry_receipt_ticket_number_missing");
       }
@@ -766,7 +776,9 @@ export class ReplyService {
     });
   }
 
-  private async ticketNumber(threadId: string): Promise<string | undefined> {
+  private async ticketNumber(appId: string | null, threadId: string): Promise<string | undefined> {
+    const number = await this.addresses.tickets?.number(appId, threadId);
+    if (number !== undefined) return number ?? undefined;
     const ticket = await this.db
       .prepare(
         "SELECT t.ticket_number FROM tickets t JOIN ticket_sources s ON s.ticket_id=t.id WHERE s.source_type='support' AND s.source_id=? LIMIT 1",
@@ -779,7 +791,7 @@ export class ReplyService {
   private async numberedReplySubject(thread: EnvelopeThread, subject: string): Promise<string> {
     const at = this.addresses.delivery?.(thread.app_id ?? undefined)?.replyTicketNumberAt;
     return at && thread.id && !thread.report_id
-      ? withReceiptNumber(subject, await this.ticketNumber(thread.id), at)
+      ? withReceiptNumber(subject, await this.ticketNumber(thread.app_id, thread.id), at)
       : subject;
   }
 
@@ -928,7 +940,27 @@ export class ReplyService {
       if (input.templateId && features?.templates === false)
         return fail("FORBIDDEN", "定型文は無効です。");
 
-      if (actor.type === "admin" && !thread.report_id) {
+      const held =
+        thread.report_id || options.automatic
+          ? null
+          : await this.addresses.tickets?.forReply(input.threadId);
+      if (held) {
+        // That ticket says whether this is over, whoever is writing. The
+        // conversation's own status is only what was last known here.
+        thread.status = "open";
+        if (held.ticket?.merged_into)
+          return fail("CONFLICT", "統合先のTicketから返信してください。");
+        if (held.ticket && ["CLOSED", "RESOLVED"].includes(held.ticket.status)) {
+          if (!input.reopenIfResolved)
+            return fail("CONFLICT", "Ticketを再開してから返信してください。");
+          const { id, revision } = held.ticket;
+          const reopened = await this.addresses.tickets?.change(
+            { id, revision, status: "IN_PROGRESS" },
+            actor,
+          );
+          if (reopened && !reopened.ok) return reopened;
+        }
+      } else if (actor.type === "admin" && !thread.report_id) {
         const tickets = new TicketService(this.db);
         const source = await tickets.source("support", input.threadId);
         if (!source.ok) return source;
@@ -1276,6 +1308,7 @@ export class ReplyService {
       }
 
       await this.db.batch(statements);
+      if (!options.automatic) this.addresses.tickets?.sent(thread.app_id);
       return await this.supportService.detail(input.threadId);
     } catch (error) {
       return internalFailure("reply.send", error);

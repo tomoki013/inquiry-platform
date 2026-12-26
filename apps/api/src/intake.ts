@@ -409,7 +409,8 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
   ): Promise<{ ticketNumber: string | null; status: ContactReceipt["status"] }> {
     const tickets = this.services.tickets;
     const source = await tickets.source(kind, sourceId);
-    const ticket = source.ok ? await tickets.row(source.value.id) : null;
+    // It is filed, whether or not the ticket platform can be asked about it.
+    const ticket = source.ok ? await tickets.row(source.value.id).catch(() => null) : null;
     return {
       ticketNumber: ticket?.ticket_number ?? null,
       status: ticket ? toPublicStatus(ticket.status) : "OPEN",

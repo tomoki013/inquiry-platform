@@ -70,6 +70,8 @@ export interface NotificationConfig {
   ticketUrlTemplate: string;
   /** Resolve the project-specific operator recipient and sender. */
   resolve?: (appId: string | undefined) => Promise<NotificationMailConfig>;
+  /** As `TicketHandoff.number`: `undefined` for a ticket of ours. */
+  ticketNumber?: (appId: string, ticketId: string) => Promise<string | null | undefined>;
 }
 
 export interface NotificationMailConfig {
@@ -161,6 +163,12 @@ export class NotificationService {
     return outcome;
   }
 
+  private async numberOf(appId: string, ticketId: string, number: string): Promise<string> {
+    const given = await this.config.ticketNumber?.(appId, ticketId);
+    // Every console also finds a ticket by its id.
+    return given === undefined ? number : (given ?? ticketId);
+  }
+
   private async eventFor(ref: TicketCreatedRef): Promise<TicketNotificationEvent | null> {
     const row = await this.db
       .prepare(
@@ -173,7 +181,10 @@ export class NotificationService {
     return {
       type: "support.ticket.created",
       ticketId: ref.ticketId,
-      ticketNumber: row.ticket_number,
+      ticketNumber:
+        ref.category === "report"
+          ? row.ticket_number
+          : await this.numberOf(row.app_id, ref.ticketId, row.ticket_number),
       category: ref.category,
       app: row.app,
       appId: row.app_id,

@@ -7,6 +7,12 @@ import { privateBucket } from "../privacy/files";
 import type { ProjectRegistry } from "../storage/database";
 
 const policy = z.record(z.string(), z.number().int().min(30).max(3650));
+/** Each is a call to the ticket platform. */
+const ASKED = 5;
+/** When ticket `t` was finished. One the ticket platform holds is only known there. */
+const FINISHED_AT = `CASE WHEN EXISTS(SELECT 1 FROM ticket_links l WHERE l.ticket_id=t.id AND ?=1)
+  THEN (SELECT l.finished_at FROM ticket_links l WHERE l.ticket_id=t.id)
+  WHEN t.status IN ('RESOLVED','CLOSED') THEN COALESCE(t.closed_at,t.resolved_at) END`;
 const redacted = "（保存期間終了）";
 type Due = {
   id: string;
@@ -16,7 +22,39 @@ type Due = {
   payload?: string;
 };
 
-export async function expireExternalMailBodies(env: AdminCoreEnv, registry: ProjectRegistry) {
+/** Asks when old conversations were finished, the longest unasked first. */
+async function askFinished(env: AdminCoreEnv, db: D1Database, project: string, prior: string) {
+  const old = await db
+    .prepare(
+      `SELECT l.ticket_id,l.number FROM ticket_links l
+       WHERE l.project_id=? AND l.number IS NOT NULL
+         AND NOT EXISTS(SELECT 1 FROM ticket_messages m WHERE m.ticket_id=l.ticket_id AND m.created_at>?)
+         AND (EXISTS(SELECT 1 FROM external_mail_imports e WHERE e.thread_id=l.ticket_id AND e.state='approved' AND e.body_redacted_at IS NULL)
+           OR EXISTS(SELECT 1 FROM external_mail_outbound e WHERE e.thread_id=l.ticket_id AND e.transport_id IS NOT NULL AND e.body_redacted_at IS NULL))
+       ORDER BY l.asked_at LIMIT ${ASKED}`,
+    )
+    .bind(project, prior)
+    .all<{ ticket_id: string; number: string }>();
+  for (const { ticket_id, number } of old.results) {
+    const answer = await env.TICKET_PLATFORM?.get({ ref: number });
+    if (!answer?.ok) continue;
+    const { phase, mergedInto, closedAt, resolvedAt } = answer.value;
+    await db
+      .prepare("UPDATE ticket_links SET finished_at=?,asked_at=? WHERE ticket_id=?")
+      .bind(phase === "done" && !mergedInto ? (closedAt ?? resolvedAt) : null, nowIso(), ticket_id)
+      .run();
+  }
+}
+
+/**
+ * @param switched Services whose inquiries the ticket platform holds. Only it
+ * can say when one of those was finished.
+ */
+export async function expireExternalMailBodies(
+  env: AdminCoreEnv,
+  registry: ProjectRegistry,
+  switched: ReadonlyMap<string, string> = new Map(),
+) {
   const parsed = policy.safeParse(env.EXTERNAL_MAIL_RETENTION_DAYS);
   const cipher = privateCipher(env);
   if (!parsed.success || !env.PRIVATE_FILES || !cipher) return;
@@ -30,6 +68,8 @@ export async function expireExternalMailBodies(env: AdminCoreEnv, registry: Proj
       continue;
     const db = await registry.forProject(project);
     const prior = new Date(Date.now() - days * 86_400_000).toISOString();
+    const held = switched.has(project) ? 1 : 0;
+    if (held) await askFinished(env, db, project, prior);
     for (const source of ["external_mail_imports", "external_mail_outbound"] as const) {
       const approved = source === "external_mail_imports";
       const rows = await db
@@ -42,14 +82,14 @@ export async function expireExternalMailBodies(env: AdminCoreEnv, registry: Proj
          JOIN tickets t ON t.id=x.ticket_id
          WHERE e.project_id=? AND e.body_redacted_at IS NULL
            AND ${approved ? "e.state='approved'" : "e.state IN ('sent','delivered','bounced','failed') AND e.transport_id IS NOT NULL"}
-           AND t.status IN ('RESOLVED','CLOSED') AND t.merged_into IS NULL AND COALESCE(t.closed_at,t.resolved_at) <= ?
+           AND t.merged_into IS NULL AND ${FINISHED_AT} <= ?
            AND NOT EXISTS (
              SELECT 1 FROM external_mail_outbound o WHERE o.project_id=e.project_id
                AND o.thread_id=e.thread_id AND (o.state='draft' OR o.state='queued')
            )
          LIMIT 25`,
         )
-        .bind(project, prior)
+        .bind(project, held, prior)
         .all<Due>();
       for (const row of rows.results) {
         const target = row.owns_thread ? row.thread_id : row.message_id;
@@ -75,7 +115,7 @@ export async function expireExternalMailBodies(env: AdminCoreEnv, registry: Proj
                owns_thread=CASE WHEN EXISTS (
                  SELECT 1 FROM ticket_sources x JOIN tickets t ON t.id=x.ticket_id
                  WHERE x.source_type='support' AND x.source_id=? AND t.merged_into IS NULL
-                   AND t.status IN ('RESOLVED','CLOSED') AND COALESCE(t.closed_at,t.resolved_at)<=?
+                   AND ${FINISHED_AT}<=?
                    AND (?=0 OR t.id=?)
                ) AND NOT EXISTS (
                  SELECT 1 FROM external_mail_outbound o WHERE o.project_id=? AND o.thread_id=? AND o.state IN ('draft','queued')
@@ -85,6 +125,7 @@ export async function expireExternalMailBodies(env: AdminCoreEnv, registry: Proj
             .bind(
               at,
               row.thread_id,
+              held,
               prior,
               row.owns_thread,
               row.thread_id,
@@ -121,6 +162,10 @@ export async function expireExternalMailBodies(env: AdminCoreEnv, registry: Proj
                  (SELECT ticket_id FROM ticket_sources WHERE source_type='support' AND source_id=?)`,
                   )
                   .bind(redacted, row.thread_id),
+                // The ticket platform has the subject too.
+                db
+                  .prepare("UPDATE ticket_links SET erased=1 WHERE ticket_id=? AND ?=1")
+                  .bind(row.thread_id, held),
                 db.prepare("DELETE FROM support_drafts WHERE thread_id=?").bind(row.thread_id),
               ]
             : []),

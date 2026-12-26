@@ -207,6 +207,9 @@ export type OperatorResolution =
 export type OperatorTicketSource = "email" | "web_form" | "internal" | "report";
 
 export interface OperatorTicketSummary {
+  /** Where an incident or a report is worked on, when that is another system's
+   * console. Absent for one that is worked on here. */
+  url?: string;
   id: string;
   /** Human-facing, e.g. `TK-000123`. */
   number: string;
