@@ -1,6 +1,7 @@
 import { createExecutionContext } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { AdminCore } from "../src/index";
+import { ProjectOperator } from "../src/project-operator";
 import { admin, harness, seedApp, testEnv } from "./harness";
 
 const keys = "test1:fo7nSQUnihDRS_AnJtn82f9hSXWpfl7S84QkzKdFqic";
@@ -100,4 +101,49 @@ it("hands off only reviewed excerpts once to their owner and current project sco
     ok: false,
     error: { code: "NOT_FOUND" },
   });
+});
+
+function consoleOf(slug: string, caller = `${slug}-api`) {
+  const ctx = createExecutionContext();
+  Object.defineProperty(ctx, "props", { value: { caller, projects: [slug] } });
+  return new ProjectOperator(ctx, {
+    ...testEnv,
+    PII_ENCRYPTION_KEYS: keys,
+    PROJECT_FEATURES: { [serviceId]: { inquiryShare: true } },
+  });
+}
+
+it("lets a project's console share its own ticket and only its own binding redeem it", async () => {
+  const own = consoleOf("orbit");
+  const other = consoleOf("prism");
+  const person = { id: "operator-1" };
+  expect(await own.shareSource("orbit", ticketId)).toEqual({
+    ok: true,
+    value: {
+      messages: [{ id: expect.any(String), speaker: "customer", text: "Original private content" }],
+    },
+  });
+  expect(await other.shareSource("prism", ticketId)).toMatchObject({ ok: false });
+  expect(await other.shareSource("orbit", ticketId)).toMatchObject({
+    error: { code: "FORBIDDEN" },
+  });
+  expect(await other.createShare("prism", ticketId, packet("Hello"), person)).toMatchObject({
+    ok: false,
+  });
+  expect(
+    await own.createShare("orbit", ticketId, packet("name@example.com"), person),
+  ).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+
+  const made = await own.createShare("orbit", ticketId, packet("The approved excerpt"), person);
+  if (!made.ok) throw new Error(made.error.message);
+  const { token } = made.value;
+  expect(await other.takeShare("prism", token)).toMatchObject({ error: { code: "NOT_FOUND" } });
+  expect(await core("orbit").takeInquiryShare(token, person.id)).toMatchObject({
+    error: { code: "NOT_FOUND" },
+  });
+  expect(await own.takeShare("orbit", token)).toEqual({
+    ok: true,
+    value: { messages: packet("The approved excerpt").messages },
+  });
+  expect(await own.takeShare("orbit", token)).toMatchObject({ error: { code: "NOT_FOUND" } });
 });

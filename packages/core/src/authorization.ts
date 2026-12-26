@@ -92,8 +92,6 @@ const CONFIGURATION_PATHS = [
  */
 export function permissionFor(method: string, pathname: string): AdminPermission | null {
   const verb = method.toUpperCase();
-  if (/^\/api\/inquiry-sharing\/[^/]+\/[^/]+$/.test(pathname))
-    return verb === "GET" || verb === "POST" ? "support:reply" : null;
   if (/^\/api\/external-mail(?:\/|$)/.test(pathname)) {
     if (/^\/api\/external-mail\/[^/]+\/conversations$/.test(pathname))
       return READ_METHODS.has(verb) ? "support:read" : null;

@@ -42,6 +42,10 @@ function operator(
     createTemplate: entry.createTemplate.bind(entry),
     updateTemplate: entry.updateTemplate.bind(entry),
     applyTemplate: entry.applyTemplate.bind(entry),
+    shareSource: entry.shareSource.bind(entry),
+    createShare: entry.createShare.bind(entry),
+    takeShare: entry.takeShare.bind(entry),
+    externalMail: entry.externalMail.bind(entry),
   };
   return { ctx, api };
 }

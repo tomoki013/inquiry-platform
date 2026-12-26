@@ -417,6 +417,45 @@ export interface OperatorReplyPreview {
 /** The ticket after a reply. */
 export type OperatorReplyResult = OperatorTicketDetail;
 
+export interface OperatorShareExcerpt {
+  speaker: "customer" | "support";
+  text: string;
+}
+/** A ticket's last mails, to write the excerpts to share from. */
+export interface OperatorShareSource {
+  messages: (OperatorShareExcerpt & { id: string })[];
+}
+/** What a person read through and cleared to share. */
+export interface OperatorShareInput {
+  reviewed: true;
+  messages: OperatorShareExcerpt[];
+}
+/** A one-time code, good for ten minutes. */
+export interface OperatorShare {
+  token: string;
+  expiresAt: string;
+}
+export interface OperatorSharedExcerpts {
+  messages: OperatorShareExcerpt[];
+}
+
+/** One external-mail call of a console. `input`s are the types in `external-mail.ts`. */
+export type ExternalMailOperation =
+  | { kind: "conversations"; query?: Record<string, string> }
+  | { kind: "markRead"; id: string }
+  | { kind: "imports" }
+  | { kind: "importDetail"; id: string }
+  | { kind: "manualImport"; input: unknown }
+  | { kind: "uploadEml"; id: string; bytes: Uint8Array }
+  | { kind: "approve"; id: string; input: unknown }
+  | { kind: "relink"; id: string; threadId: string }
+  | { kind: "discard"; id: string }
+  | { kind: "identities" }
+  | { kind: "outbound"; threadId?: string }
+  | { kind: "saveDraft"; input: unknown }
+  | { kind: "send"; id: string; revision: number }
+  | { kind: "retry"; id: string };
+
 /**
  * What the platform's `ProjectOperator` entrypoint answers: a project's own
  * console working its own tickets. Every call names the project, the binding's
@@ -502,4 +541,17 @@ export interface ProjectOperatorApi {
     ticketRef: string,
     templateId: string,
   ): Promise<IntakeResult<OperatorAppliedTemplate>>;
+  shareSource(projectSlug: string, ticketRef: string): Promise<IntakeResult<OperatorShareSource>>;
+  createShare(
+    projectSlug: string,
+    ticketRef: string,
+    share: OperatorShareInput,
+    operator: OperatorRef,
+  ): Promise<IntakeResult<OperatorShare>>;
+  takeShare(projectSlug: string, code: string): Promise<IntakeResult<OperatorSharedExcerpts>>;
+  externalMail(
+    projectSlug: string,
+    operation: ExternalMailOperation,
+    operator: OperatorRef,
+  ): Promise<IntakeResult<unknown>>;
 }

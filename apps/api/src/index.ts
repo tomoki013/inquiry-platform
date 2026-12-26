@@ -26,8 +26,6 @@ import type {
 } from "@inquiry-platform/core";
 import {
   ATTACHMENT_FILENAME_HEADER,
-  externalMailConversationFilters,
-  externalMailProject,
   fail,
   listAuditInputSchema,
   newId,
@@ -41,6 +39,7 @@ import { readInboundBytes } from "@inquiry-platform/mail-parser/journal";
 import { dispositionFor, FileStore } from "./db/files";
 import { ReportRepository } from "./db/reports";
 import { SupportRepository } from "./db/support";
+import { ExternalMailDesk } from "./domain/external-mail-desk";
 import { dispatchExternalMailEvents } from "./domain/external-mail-events";
 import { ExternalMailImports } from "./domain/external-mail-imports";
 import { ExternalMailOutbound } from "./domain/external-mail-outbound";
@@ -52,7 +51,12 @@ import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { putReportEvidence } from "./evidence";
 import { json, readBounded } from "./http";
-import { createInquiryShare, revokeInquiryShare, takeInquiryShare } from "./inquiry-share";
+import {
+  inquiryShareContext,
+  revokeInquiryShare,
+  shareThread,
+  takeInquiryShare,
+} from "./inquiry-share";
 import { privateCipher } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { migratePrivateStorage } from "./privacy/maintenance";
@@ -145,133 +149,32 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     return work();
   }
 
-  private externalImports() {
-    return new ExternalMailImports(this.env, this.services.registry);
+  private async externalMail() {
+    return new ExternalMailDesk(this.env, this.services, await this.scope(), (work) =>
+      this.ctx.waitUntil(work),
+    );
   }
-
-  private outboundMail() {
-    return new ExternalMailOutbound(this.env, this.services.registry);
-  }
-
   async externalMailConversations(
     project: string,
     actor: ExternalMailReviewActor,
     query: unknown,
     readId?: string,
-  ): Promise<Result<unknown>> {
-    if (!externalMailProject.safeParse(project).success) return notFound("Project");
-    try {
-      const scope = await this.scope();
-      if (!(await this.externalImports().authorized(project, scope, actor)))
-        return notFound("Project");
-      if (readId !== undefined) {
-        const db = await this.services.registry.forProject(project);
-        const ticket = await db
-          .prepare("SELECT id FROM tickets WHERE id=? AND service_id=? AND type<>'REPORT'")
-          .bind(readId, project)
-          .first();
-        if (!ticket) return notFound("会話");
-        await this.env.DB.prepare(
-          `INSERT INTO external_mail_read_state(project_id,ticket_id,actor_id,last_read_at) VALUES(?,?,?,?)
-           ON CONFLICT(project_id,ticket_id,actor_id) DO UPDATE SET last_read_at=MAX(last_read_at,excluded.last_read_at)`,
-        )
-          .bind(project, readId, actor.id, nowIso())
-          .run();
-        return ok(null);
-      }
-      const filters = externalMailConversationFilters.safeParse(query);
-      if (!filters.success) return fail("VALIDATION_ERROR", "会話の絞り込み条件が不正です。");
-      return await this.services.tickets.list(
-        {
-          ...(query && typeof query === "object" ? query : {}),
-          service_id: project,
-          domain: "inquiry",
-        },
-        Scope.service(project),
-        { actorId: actor.id, ...filters.data },
-      );
-    } catch (error) {
-      return internalFailure("mail_conversations.operator", error);
-    }
+  ) {
+    return (await this.externalMail()).conversations(project, actor, query, readId);
   }
-
   async externalMailOutbound(
     project: string,
     actor: { id: string; canSend: boolean },
     operation: ExternalMailOutboundOperation,
-  ): Promise<Result<unknown>> {
-    if (!externalMailProject.safeParse(project).success) return notFound("Project");
-    try {
-      const scope = await this.scope();
-      const outbound = this.outboundMail();
-      switch (operation.kind) {
-        case "identities":
-          return actor.canSend
-            ? await outbound.listIdentities(project, scope, actor.id)
-            : notFound("Project");
-        case "list":
-          return actor.canSend
-            ? await outbound.list(project, scope, actor.id, operation.threadId)
-            : notFound("Project");
-        case "draft":
-          return actor.canSend
-            ? await outbound.saveDraft(project, operation.input, scope, actor.id)
-            : notFound("Project");
-        case "send": {
-          if (!actor.canSend) return notFound("Project");
-          const result = await outbound.send(
-            project,
-            operation.id,
-            operation.revision,
-            scope,
-            actor.id,
-          );
-          if (result.ok)
-            this.ctx.waitUntil(
-              outbound
-                .drain()
-                .catch(() => console.log(JSON.stringify({ event: "mail_outbound.drain_failed" }))),
-            );
-          return result;
-        }
-        case "retry":
-          return actor.canSend
-            ? await outbound.retry(project, operation.id, scope, actor.id)
-            : notFound("Project");
-      }
-    } catch (error) {
-      return internalFailure("mail_outbound.operator", error);
-    }
+  ) {
+    return (await this.externalMail()).outbound(project, actor, operation);
   }
-
   async externalMailImport(
     project: string,
     actor: ExternalMailReviewActor,
     operation: ExternalMailImportOperation,
-  ): Promise<Result<unknown>> {
-    if (!externalMailProject.safeParse(project).success) return notFound("Project");
-    try {
-      const scope = await this.scope();
-      const imports = this.externalImports();
-      switch (operation.kind) {
-        case "list":
-          return await imports.list(project, scope, actor);
-        case "detail":
-          return await imports.detail(project, operation.id, scope, actor);
-        case "manual":
-          return await imports.manual(project, operation.input, scope, actor);
-        case "upload":
-          return await imports.upload(project, operation.id, operation.bytes, scope, actor);
-        case "approve":
-          return await imports.approve(project, operation.id, operation.input, scope, actor);
-        case "relink":
-          return await imports.relink(project, operation.id, operation.threadId, scope, actor);
-        case "discard":
-          return await imports.discard(project, operation.id, scope, actor);
-      }
-    } catch (error) {
-      return internalFailure("mail_import.operator", error);
-    }
+  ) {
+    return (await this.externalMail()).imports(project, actor, operation);
   }
 
   async ticketReplyContext(id: string): Promise<Result<SupportThreadDetail>> {
@@ -485,48 +388,18 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     );
   }
   createInquiryShare(threadId: string, input: unknown, actorId: string) {
-    return this.within(this.threadIn(threadId), "問い合わせ", async () => {
-      const thread = await this.services.support.threadForReply(threadId);
-      if (!thread || thread.report_id) return notFound("問い合わせ");
-      if (!this.services.features.sharing().includes(thread.service_id))
-        return notFound("問い合わせ");
-      try {
-        return await createInquiryShare(this.env, actorId, input, thread);
-      } catch (error) {
-        return internalFailure("inquiryShare.create", error);
-      }
-    });
+    return this.within(this.threadIn(threadId), "問い合わせ", () =>
+      shareThread(this.env, this.services, threadId, input, actorId),
+    );
   }
   async inquiryShareServices() {
     const scope = await this.scope();
     return this.services.features.sharing().filter((id) => scope.has(id));
   }
   inquiryShareContext(ticketId: string) {
-    return this.within(this.ticketIn(ticketId), "問い合わせ", async () => {
-      const ticket = await this.tickets.row(ticketId);
-      if (
-        !ticket?.thread_id ||
-        ticket.report_id ||
-        ticket.merged_into ||
-        !this.services.features.sharing().includes(ticket.service_id)
-      )
-        return notFound("問い合わせ");
-      const detail = await this.services.support.detail(ticket.thread_id);
-      if (!detail.ok) return detail;
-      if (detail.value.reportId || detail.value.id !== ticket.thread_id)
-        return notFound("問い合わせ");
-      return ok({
-        threadId: detail.value.id,
-        messages: detail.value.messages
-          .filter((m) => m.direction !== "internal_note")
-          .slice(-12)
-          .map((m) => ({
-            id: m.id,
-            speaker: m.direction === "inbound" ? ("customer" as const) : ("support" as const),
-            text: m.bodyText,
-          })),
-      });
-    });
+    return this.within(this.ticketIn(ticketId), "問い合わせ", () =>
+      inquiryShareContext(this.services, ticketId),
+    );
   }
   async takeInquiryShare(token: string, actorId: string) {
     try {
@@ -841,12 +714,12 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       new Date(Date.now() - 3 * 86_400_000).toISOString(),
     );
     if (this.env.EXTERNAL_MAIL_OPERATORS !== undefined) {
-      await this.externalImports()
+      await new ExternalMailImports(this.env, this.services.registry)
         .expire()
         .catch(() => console.log(JSON.stringify({ event: "mail_import.expiry_failed" })));
     }
     if (this.env.EXTERNAL_MAIL_IDENTITIES !== undefined) {
-      await this.outboundMail()
+      await new ExternalMailOutbound(this.env, this.services.registry)
         .drain()
         .catch(() => console.log(JSON.stringify({ event: "mail_outbound.drain_failed" })));
     }
@@ -885,7 +758,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
         return json({ error: "VALIDATION_ERROR" }, 400);
       try {
         const bytes = await readInboundBytes(request.body);
-        const result = await this.externalImports().receive(
+        const result = await new ExternalMailImports(this.env, this.services.registry).receive(
           forwarded,
           bytes,
           operator,
