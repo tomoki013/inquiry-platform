@@ -83,6 +83,11 @@ const profile = (
   ],
 });
 
+const worked = (copy: { workflow: string; features: string[] }) => ({
+  ...copy,
+  features: copy.features.filter((name) => name !== "copied"),
+});
+
 export const iso = (value: unknown) => {
   if (typeof value !== "string" || !value) return null;
   // SQLite's own clock writes "2026-01-01 00:00:00", in UTC.
@@ -91,7 +96,7 @@ export const iso = (value: unknown) => {
   ).toISOString();
 };
 /** Some old actors were recorded by address. Those stay here. */
-const opaque = (value: unknown) =>
+export const opaque = (value: unknown) =>
   typeof value === "string" && !value.includes("@") ? value : null;
 
 type Row = Record<string, unknown> & { id: string; service_id: string; fingerprint: string };
@@ -154,7 +159,8 @@ export class TicketMirror {
           (SELECT st.source FROM ticket_sources ts JOIN support_threads st ON st.id=ts.source_id WHERE ts.ticket_id=t.id AND ts.source_type='support' LIMIT 1) AS thread_source,
           ${FINGERPRINT} AS fingerprint
          FROM tickets t WHERE t.service_id IN (SELECT value FROM json_each(?)) AND COALESCE(t.category_id,'')<>'external-outbound'
-          AND (t.type='REPORT' OR t.service_id NOT IN (SELECT value FROM json_each(?)))) q
+          AND (t.type='REPORT' OR t.service_id NOT IN (SELECT value FROM json_each(?)))
+          AND NOT EXISTS(SELECT 1 FROM ticket_links l WHERE l.ticket_id=t.id)) q
          WHERE NOT EXISTS(SELECT 1 FROM ticket_mirrors x WHERE x.ticket_id=q.id AND (x.outcome='diverged' OR (x.outcome<>'waiting' AND x.fingerprint=q.fingerprint)))
          ORDER BY (SELECT sent_at FROM ticket_mirrors x WHERE x.ticket_id=q.id), created_at, id LIMIT ${PER_RUN}`,
       )
@@ -165,9 +171,10 @@ export class TicketMirror {
 
   /**
    * Adds what this platform's tickets need, and leaves the rest of the project alone.
-   * `live`: people work on the inquiries over there from now on.
+   * `live`: people work on the inquiries over there from now on. `reports`:
+   * so do they on its reports, because none is a copy any more.
    */
-  async register(serviceId: string, live = false): Promise<void> {
+  async register(serviceId: string, live = false, reports = false): Promise<void> {
     const target = this.projects[serviceId];
     if (!target || !this.platform) return;
     const found = await this.platform.describe({ project: target.project });
@@ -180,16 +187,14 @@ export class TicketMirror {
         ? { inquiry: profile(inquiry, "reopenOnReply", live) }
         : {}),
       ...(live && profiles.inquiry?.features.includes("copied")
-        ? {
-            inquiry: {
-              ...profiles.inquiry,
-              features: profiles.inquiry.features.filter((name) => name !== "copied"),
-            },
-          }
+        ? { inquiry: worked(profiles.inquiry) }
         : {}),
       // Reports have no response goals here, whatever the setting says.
       ...(report.enabled && !profiles.report
-        ? { report: profile({ ...report, sla: false }, "sourceDecides", false) }
+        ? { report: profile({ ...report, sla: false }, "sourceDecides", reports) }
+        : {}),
+      ...(reports && profiles.report?.features.includes("copied")
+        ? { report: worked(profiles.report) }
         : {}),
     };
     if (found.ok && Object.keys(wanted).length === 0) return;

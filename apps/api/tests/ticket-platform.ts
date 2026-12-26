@@ -358,6 +358,13 @@ export async function ticketPlatform(): Promise<FakePlatform> {
         if (!known) tickets.push(ticket);
         return ok({ id: ticket.id, outcome: "imported" });
       },
+      handOver: async ({ project, kind, ref, to, url }) => {
+        const ticket =
+          bySource(caller, { project, kind, ref }) ?? bySource(to, { project, kind, ref });
+        if (!ticket) return no("NOT_FOUND");
+        Object.assign(ticket, { url: url ?? null, source: { ...ticket.source, system: to } });
+        return ok({ id: ticket.id, number: ticket.number });
+      },
       putProject: async (project) => {
         projects.set(project.id, project);
         return ok(project);

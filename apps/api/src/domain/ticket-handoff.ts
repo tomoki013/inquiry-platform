@@ -293,9 +293,9 @@ export class TicketHandoff {
       .prepare(
         `SELECT * FROM (
           SELECT 'message:'||m.id AS item,l.ticket_id,m.direction AS what,m.created_at FROM ticket_messages m JOIN ticket_links l ON l.ticket_id=m.ticket_id
-            WHERE l.project_id=? AND l.number IS NOT NULL AND m.visibility='PUBLIC' AND m.is_automatic=0
+            WHERE l.project_id=? AND l.number IS NOT NULL AND m.visibility='PUBLIC' AND m.is_automatic=0 AND NOT EXISTS(SELECT 1 FROM tickets t WHERE t.id=l.ticket_id AND t.type='REPORT')
               AND NOT EXISTS(SELECT 1 FROM ticket_notices n WHERE n.message_id=m.id)
-          UNION ALL SELECT 'erase:'||l.ticket_id,l.ticket_id,'ERASED',NULL FROM ticket_links l WHERE l.project_id=? AND l.number IS NOT NULL AND l.erased=1)
+          UNION ALL SELECT 'erase:'||l.ticket_id,l.ticket_id,'ERASED',NULL FROM ticket_links l WHERE l.project_id=? AND l.number IS NOT NULL AND l.erased=1 AND NOT EXISTS(SELECT 1 FROM tickets t WHERE t.id=l.ticket_id AND t.type='REPORT'))
          ORDER BY created_at,item LIMIT ?`,
       )
       .bind(serviceId, serviceId, limit)

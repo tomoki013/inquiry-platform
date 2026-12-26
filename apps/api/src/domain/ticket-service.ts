@@ -69,9 +69,10 @@ const SELECT = `SELECT t.*,s.name AS service_name,CASE WHEN t.type='REPORT' OR t
  (SELECT COALESCE(st.mail_subject, CASE WHEN st.source='email' THEN st.subject END) FROM support_threads st WHERE st.id=COALESCE((SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' AND source_id=t.id),(SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' LIMIT 1))) AS mail_subject
  FROM tickets t JOIN services s ON s.id=t.service_id`;
 
-/** Leaves out what a handed-over service's tickets are elsewhere for (`ticket-desk.ts`). */
+/** Leaves out what a handed-over service's tickets are elsewhere for (`ticket-desk.ts`),
+ * its reports one by one (`report-handover.ts`). */
 const KEPT =
-  "(type='REPORT' OR COALESCE(category_id,'')='external-outbound' OR service_id NOT IN (SELECT value FROM json_each(?)))";
+  "((type='REPORT' AND NOT EXISTS(SELECT 1 FROM ticket_links l WHERE l.ticket_id=id)) OR COALESCE(category_id,'')='external-outbound' OR service_id NOT IN (SELECT value FROM json_each(?)))";
 
 function domainCondition(domain: TicketListInput["domain"]): string | undefined {
   return domain === "report"

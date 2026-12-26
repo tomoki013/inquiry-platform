@@ -23,6 +23,7 @@ import {
   type TicketCreatedRef,
 } from "./domain/notification-service";
 import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service";
+import { ReportHandover } from "./domain/report-handover";
 import { ReportService } from "./domain/report-service";
 import type { Scope } from "./domain/scope";
 import { SupportService } from "./domain/support-service";
@@ -583,6 +584,14 @@ export function buildServices(
     base.ticketUrl,
     async () => new Set((await handoff.switched()).keys()),
   );
+  const reportHandover = new ReportHandover(
+    registry,
+    base.features,
+    handoff,
+    env.MODERATION,
+    env.TICKET_PLATFORM,
+    base.ticketUrl,
+  );
   desk = new TicketDesk(registry, db, tickets, handoff, base.features, env.TICKET_PLATFORM, scope);
-  return { ...base, tickets: desk, mirror, handoff, db, registry };
+  return { ...base, tickets: desk, mirror, handoff, reportHandover, db, registry };
 }

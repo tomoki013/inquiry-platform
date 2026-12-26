@@ -451,4 +451,155 @@ describe.each(["shared", "project"])("with %s tables", (storage) => {
     expect(value(await back.listTickets({ service_id: orbit })).total).toBe(1);
     expect(prism).toBeTruthy();
   });
+
+  describe("the reports it already had", () => {
+    /** The moderation platform, as far as a hand-over goes. */
+    const moderation = () => {
+      const reports = new Map<string, Record<string, unknown>>();
+      const replies: unknown[] = [];
+      const flaw: Record<string, unknown> = {};
+      const answer = <T>(value: T) => ({ ok: true as const, value });
+      return {
+        reports,
+        replies,
+        flaw,
+        binding: {
+          importReport: async (input: { reportId: string }) => {
+            reports.set(input.reportId, structuredClone(input));
+            return answer({ outcome: "imported" });
+          },
+          get: async ({ reportId }: { reportId: string }) =>
+            answer({ ...reports.get(reportId), ...flaw }),
+          receipt: async ({ reportId }: { reportId: string }) =>
+            answer({ ticketNumber: reports.get(reportId)?.ticketNumber, status: "reviewing" }),
+          replied: async (input: unknown) => {
+            replies.push(input);
+            return answer({ applied: true });
+          },
+        },
+      };
+    };
+    const on = (platform: ReturnType<typeof moderation>, switched = true) => ({
+      ...env(switched),
+      MODERATION: platform.binding,
+      PROJECT_FEATURES: { [orbit]: { moderationPlatform: true } },
+    });
+    const report = {
+      projectSlug: "orbit",
+      externalReportId: "old-report",
+      targetType: "post",
+      targetId: "post-1",
+      reason: "spam",
+      description: "private words about it",
+      reporterEmail: "person@example.com",
+    };
+    const submit = async (with_: object) => {
+      const intake = bind(Intake, { caller: "form", projects: ["orbit"] }, with_);
+      const receipt = value(await intake.submitReport(report));
+      await settled();
+      return receipt;
+    };
+    const storage_ = () => buildServices(testEnv as never, () => {}).registry.forProject(orbit);
+    const evidence = async (reportId: string, expired: string | null) =>
+      (await storage_())
+        .prepare(
+          "INSERT INTO report_attachments(id,report_id,r2_key,content_type,original_filename,byte_size,sha256,created_at,expired_at) VALUES('a1',?,'k','image/png',NULL,3,?,?,?)",
+        )
+        .bind(reportId, "c".repeat(64), new Date().toISOString(), expired)
+        .run();
+
+    it("move with their history, ticket and mail, and are worked on there", async () => {
+      const old = await submit(env(false));
+      const before = bind(AdminCore as never, undefined, env(false)) as AdminCore;
+      value(await before.changeReportStatus({ reportId: old.reportId, to: "reviewing" }, admin));
+      value(await before.addReportNote({ reportId: old.reportId, note: "Looked at it" }, admin));
+      await evidence(old.reportId, "2026-02-01T00:00:00.000Z");
+      // As the mail provider confirms it.
+      await (await storage_())
+        .prepare("UPDATE support_messages SET provider_message_id='<receipt@example.com>'")
+        .run();
+      await handOver();
+      const platform = moderation();
+      await scheduled(on(platform));
+
+      expect(platform.reports.get(old.reportId)).toMatchObject({
+        project: "orbit",
+        externalId: "old-report",
+        ticketNumber: old.ticketNumber,
+        status: "reviewing",
+        detail: "private words about it",
+        contactable: true,
+        evidence: [{ sha256: "c".repeat(64), expiredAt: "2026-02-01T00:00:00.000Z" }],
+      });
+      const events = platform.reports.get(old.reportId)?.events as Array<{ type: string }>;
+      expect(events.map(({ type }) => type)).toEqual(
+        expect.arrayContaining(["created", "status_changed", "note_added"]),
+      );
+      expect(
+        value(await api.describe({ project: "orbit" })).profiles.report?.features,
+      ).not.toContain("copied");
+      // The same number, now the other platform's; listed once.
+      const core_ = () => bind(AdminCore as never, undefined, on(platform)) as AdminCore;
+      const { ticket } = value(await core_().getTicket(old.ticketNumber as string));
+      expect(ticket).toMatchObject({ type: "REPORT", ticket_number: old.ticketNumber });
+      expect(value(await api.get({ ref: old.ticketNumber as string })).source.system).toBe(
+        "moderation",
+      );
+      const listed = value(await core_().listTickets({ domain: "report" }));
+      expect(listed.items.map((item) => item.ticket_number)).toEqual([old.ticketNumber]);
+      // What is left here is history.
+      value(await core_().getReport(old.reportId));
+      expect(
+        code(await core_().changeReportStatus({ reportId: old.reportId, to: "closed" }, admin)),
+      ).toBe("NOT_FOUND");
+      expect(await submit(on(platform))).toMatchObject({
+        reportId: old.reportId,
+        ticketNumber: old.ticketNumber,
+        duplicate: true,
+      });
+      // The reporter answers the mail they once got, and the reviewer hears of it.
+      const { forwarded } = buildServices(on(platform) as never, () => {});
+      expect(
+        await forwarded.receive(
+          {
+            from: "person@example.com",
+            subject: "Re",
+            bodyText: "More words",
+            inReplyTo: "<receipt@example.com>",
+            references: [],
+            attachments: [],
+          } as never,
+          { messageId: "<answer@example.com>", project: "orbit" },
+        ),
+      ).toBe(true);
+      expect(platform.replies).toMatchObject([{ project: "orbit", reportId: old.reportId }]);
+
+      // Done once, for good.
+      platform.reports.clear();
+      there.state.calls.length = 0;
+      await scheduled(on(platform));
+      expect(platform.reports.size).toBe(0);
+      expect(there.state.calls.filter((name) => !["get", "list"].includes(name))).toEqual([]);
+    });
+
+    it.each([
+      ["differs over there", async () => {}, { status: "closed" }],
+      ["still has its evidence", (id: string) => evidence(id, null), {}],
+    ])("stay here while one %s", async (_name, prepare, flaw) => {
+      const old = await submit(env(false));
+      await prepare(old.reportId);
+      await handOver();
+      const platform = moderation();
+      Object.assign(platform.flaw, flaw);
+      await scheduled(on(platform));
+      expect(value(await api.get({ ref: old.ticketNumber as string })).source.system).toBe(
+        "inquiry-platform",
+      );
+      const core_ = bind(AdminCore as never, undefined, on(platform)) as AdminCore;
+      value(await core_.changeReportStatus({ reportId: old.reportId, to: "reviewing" }, admin));
+      expect(
+        await db.prepare("SELECT reports_at FROM ticket_switches").first("reports_at"),
+      ).toBeNull();
+    });
+  });
 });

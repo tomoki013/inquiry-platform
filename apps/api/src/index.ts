@@ -123,6 +123,14 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   private reportIn(id: unknown) {
     return this.scope().then((s) => typeof id === "string" && s.report(this.services.db, id));
   }
+  /** To change one: those the moderation platform took over are only history here. */
+  private reportHere(id: unknown) {
+    return this.reportIn(id).then(
+      async (found) =>
+        found &&
+        !(typeof id === "string" && (await this.services.forwarded.byId(id).catch(() => true))),
+    );
+  }
   private threadIn(id: unknown) {
     return this.scope().then((s) => typeof id === "string" && s.thread(this.services.db, id));
   }
@@ -353,12 +361,12 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   }
 
   prepareReportDecision(input: unknown, actor: ActorRef) {
-    return this.within(this.reportIn(reportIdOf(input)), "通報", () =>
+    return this.within(this.reportHere(reportIdOf(input)), "通報", () =>
       this.services.reports.prepareDecision(input, actor),
     );
   }
   completeReportDecision(input: unknown, actor: ActorRef) {
-    return this.within(this.reportIn(reportIdOf(input)), "通報", () =>
+    return this.within(this.reportHere(reportIdOf(input)), "通報", () =>
       this.services.reports.completeDecision(input, actor),
     );
   }
@@ -378,17 +386,17 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     );
   }
   changeReportStatus(input: unknown, actor: ActorRef): Promise<Result<ReportDetail>> {
-    return this.within(this.reportIn(reportIdOf(input)), "通報", () =>
+    return this.within(this.reportHere(reportIdOf(input)), "通報", () =>
       this.services.reports.changeStatus(input, actor),
     );
   }
   addReportNote(input: unknown, actor: ActorRef): Promise<Result<ReportDetail>> {
-    return this.within(this.reportIn(reportIdOf(input)), "通報", () =>
+    return this.within(this.reportHere(reportIdOf(input)), "通報", () =>
       this.services.reports.addNote(input, actor),
     );
   }
   updateReportResolution(input: unknown, actor: ActorRef): Promise<Result<ReportDetail>> {
-    return this.within(this.reportIn(reportIdOf(input)), "通報", () =>
+    return this.within(this.reportHere(reportIdOf(input)), "通報", () =>
       this.services.reports.updateResolution(input, actor),
     );
   }
@@ -461,7 +469,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     });
   }
   replyToReporter(reportId: string, input: unknown, actor: ActorRef) {
-    return this.within(this.reportIn(reportId), "通報", () =>
+    return this.within(this.reportHere(reportId), "通報", () =>
       this.services.reports.replyToReporter(reportId, input, actor),
     );
   }
@@ -546,7 +554,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     );
   }
   createReportReplyDraft(reportId: string, bodyText: unknown, actor: ActorRef) {
-    return this.within(this.reportIn(reportId), "通報", () =>
+    return this.within(this.reportHere(reportId), "通報", () =>
       this.services.reports.createReplyDraft(reportId, bodyText, actor),
     );
   }
@@ -778,10 +786,11 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
 
   /** Copies changed tickets every run, and once an hour checks that both sides agree. */
   private async mirrorTickets(): Promise<void> {
-    const { mirror, tickets, handoff } = this.services;
+    const { mirror, tickets, handoff, reportHandover } = this.services;
     await handoff.flush();
     const copied = await mirror.run();
     await handoff.advance(mirror);
+    if (copied) await reportHandover.run(mirror);
     // Comparing while tickets are still on their way would only report those.
     if (!copied || new Date().getUTCMinutes() >= 5) return;
     await mirror.compare(async (service_id, query) => {
