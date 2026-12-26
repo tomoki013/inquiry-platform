@@ -1,6 +1,6 @@
-import type { AdminCoreStub } from "@inquiry-platform/core";
+import type { IntakeResult, OperatorSharedExcerpts } from "./types";
 
-const VERSION = "2025-11-25";
+const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const name = "read_approved_inquiry";
 const tokenPattern = "^[a-f0-9]{64}$";
 const token = new RegExp(tokenPattern);
@@ -12,10 +12,15 @@ const object = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-export async function inquiryMcp(
+/**
+ * An MCP server (Streamable HTTP) with one tool: read what an operator cleared
+ * for sharing, by its one-time code. Only for a request whose sender the caller
+ * has already authenticated. `origin` is the one browser origin allowed, if any.
+ */
+export async function inquiryShareMcp(
   request: Request,
-  origin: string,
-  take: (code: string) => ReturnType<AdminCoreStub["takeInquiryShare"]>,
+  origin: string | null,
+  take: (code: string) => Promise<IntakeResult<OperatorSharedExcerpts>>,
 ): Promise<Response> {
   const requestOrigin = request.headers.get("Origin");
   if (requestOrigin !== null && requestOrigin !== origin)
@@ -23,7 +28,8 @@ export async function inquiryMcp(
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const protocolVersion = request.headers.get("MCP-Protocol-Version");
-  if (protocolVersion && protocolVersion !== VERSION) return new Response(null, { status: 400 });
+  if (protocolVersion && !VERSIONS.includes(protocolVersion))
+    return new Response(null, { status: 400 });
   if (
     request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
   )
@@ -44,13 +50,15 @@ export async function inquiryMcp(
     return rpcError(null, -32600, "Invalid Request", 400);
   const { id, method } = message;
   const result = (value: unknown) => Response.json({ jsonrpc: "2.0", id, result: value });
-  if (method === "initialize")
+  if (method === "initialize") {
+    const asked = object(message.params)?.protocolVersion;
     return result({
-      protocolVersion: VERSION,
+      protocolVersion: typeof asked === "string" && VERSIONS.includes(asked) ? asked : VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: { name: "inquiry-share", version: "1" },
       instructions,
     });
+  }
   if (method === "ping") return result({});
   if (method === "tools/list")
     return result({

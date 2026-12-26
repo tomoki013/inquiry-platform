@@ -1,6 +1,6 @@
 import type { ActorRef, AdminIdentity, AdminRole } from "@inquiry-platform/core";
 import { isAdminRole } from "@inquiry-platform/core";
-import { externalMailConsole, verifyAccessJwt } from "./access";
+import { verifyAccessJwt } from "./access";
 import type { AdminWebEnv } from "./env";
 
 /**
@@ -64,39 +64,4 @@ export function coreFor(
   if (typeof name !== "string" || !/^[A-Z][A-Z0-9_]{0,79}$/.test(name)) return null;
   const binding = (env as unknown as Record<string, unknown>)[name];
   return binding && typeof binding === "object" ? (binding as AdminWebEnv["ADMIN_CORE"]) : null;
-}
-
-/**
- * The Core binding for an external-mail console's request: the binding scoped
- * to the console's Project, when the deployment names one. `undefined` means the
- * request is not a console's or no binding is named, so `coreFor` decides as
- * before; `null` means a binding is named but missing or misnamed, and the
- * request is refused rather than widened to `ADMIN_CORE`.
- */
-export function externalMailCoreFor(
-  request: Request,
-  env: AdminWebEnv,
-): AdminWebEnv["ADMIN_CORE"] | null | undefined {
-  const console = externalMailConsole(request, env);
-  const routes = env.EXTERNAL_MAIL_CORES;
-  if (!console || !routes || !Object.hasOwn(routes, console.projectId)) return undefined;
-  const name = routes[console.projectId];
-  if (typeof name !== "string" || !/^EXTERNAL_MAIL_CORE_[A-Z0-9_]{1,60}$/.test(name)) return null;
-  const binding = Reflect.get(env, name) as unknown;
-  return binding && typeof binding === "object" ? (binding as AdminWebEnv["ADMIN_CORE"]) : null;
-}
-
-export function inquiryShareCore(env: AdminWebEnv, slug: string) {
-  const routes = env.INQUIRY_SHARE_PROJECTS;
-  const name = routes && Object.hasOwn(routes, slug) ? routes[slug] : undefined;
-  if (
-    typeof name !== "string" ||
-    !/^INQUIRY_SHARE_[A-Z0-9_]+$/.test(name) ||
-    name === "INQUIRY_SHARE_REDEEM" ||
-    name === "INQUIRY_SHARE_PROJECTS"
-  )
-    return null;
-  return Reflect.get(env, name) as
-    | Pick<AdminWebEnv["ADMIN_CORE"], "inquiryShareContext" | "createInquiryShare">
-    | undefined;
 }

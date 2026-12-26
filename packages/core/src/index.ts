@@ -4,6 +4,7 @@ export type {
   ContactReceipt,
   ContactSubmission,
   EvidenceReceipt,
+  ExternalMailOperation,
   IntakeApi,
   IntakeBinding,
   IntakeProps,
@@ -16,6 +17,10 @@ export type {
   OperatorReplyPreview,
   OperatorReplyResult,
   OperatorReplyTemplate,
+  OperatorShare,
+  OperatorSharedExcerpts,
+  OperatorShareInput,
+  OperatorShareSource,
   OperatorTemplateChange,
   OperatorTemplateInput,
   OperatorTicketChange,
@@ -32,7 +37,7 @@ export type {
   ReportReceipt,
   ReportSubmission,
 } from "@inquiry-platform/sdk";
-export { toPublicStatus, toPublicType } from "@inquiry-platform/sdk";
+export { inquiryShareMcp, toPublicStatus, toPublicType } from "@inquiry-platform/sdk";
 export * from "./api";
 export * from "./apps";
 export * from "./audit";

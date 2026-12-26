@@ -3,6 +3,7 @@ import type {
   ContactReceipt,
   ContactSubmission,
   EvidenceReceipt,
+  ExternalMailOperation,
   IntakeBinding,
   IntakeResult,
   OperatorAppliedTemplate,
@@ -12,6 +13,10 @@ import type {
   OperatorReplyPreview,
   OperatorReplyResult,
   OperatorReplyTemplate,
+  OperatorShare,
+  OperatorSharedExcerpts,
+  OperatorShareInput,
+  OperatorShareSource,
   OperatorTemplateChange,
   OperatorTemplateInput,
   OperatorTicketChange,
@@ -146,6 +151,20 @@ export interface ProjectOperatorClient {
     ticketRef: string,
     templateId: string,
   ): Promise<IntakeResult<OperatorAppliedTemplate>>;
+  /** The mails a share is prepared from (inquiry-platform v0.34.0+). */
+  shareSource(ticketRef: string): Promise<IntakeResult<OperatorShareSource>>;
+  createShare(
+    ticketRef: string,
+    share: OperatorShareInput,
+    operator: OperatorRef,
+  ): Promise<IntakeResult<OperatorShare>>;
+  /** For the project's own MCP server, once it knows who is calling. */
+  takeShare(code: string): Promise<IntakeResult<OperatorSharedExcerpts>>;
+  /** `operator.id` must be one of the deployment's `EXTERNAL_MAIL_OPERATORS`. */
+  externalMail(
+    operation: ExternalMailOperation,
+    operator: OperatorRef,
+  ): Promise<IntakeResult<unknown>>;
 }
 
 /**
@@ -189,5 +208,11 @@ export function createProjectOperatorClient(
       call((api) => api.updateTemplate(projectSlug, templateId, change, operator)),
     applyTemplate: (ticketRef, templateId) =>
       call((api) => api.applyTemplate(projectSlug, ticketRef, templateId)),
+    shareSource: (ticketRef) => call((api) => api.shareSource(projectSlug, ticketRef)),
+    createShare: (ticketRef, share, operator) =>
+      call((api) => api.createShare(projectSlug, ticketRef, share, operator)),
+    takeShare: (code) => call((api) => api.takeShare(projectSlug, code)),
+    externalMail: (operation, operator) =>
+      call((api) => api.externalMail(projectSlug, operation, operator)),
   };
 }

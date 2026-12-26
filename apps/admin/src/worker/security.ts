@@ -1,5 +1,4 @@
 import type { Context, Next } from "hono";
-import { externalMailConsole } from "./access";
 import type { AdminWebEnv } from "./env";
 import { failure } from "./http";
 
@@ -36,13 +35,6 @@ export async function requireSafeMutation(
   if (!MUTATING.has(c.req.method)) {
     await next();
     return undefined;
-  }
-
-  if (
-    externalMailConsole(c.req.raw, c.env) &&
-    c.req.header("Origin") !== new URL(c.req.url).origin
-  ) {
-    return failure(c, { code: "FORBIDDEN", message: "この操作は許可されていません。" }, 403);
   }
 
   const hasTokenHeader =

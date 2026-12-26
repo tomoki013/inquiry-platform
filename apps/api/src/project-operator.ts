@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type {
   ActorRef,
+  ExternalMailOperation,
   OperatorAppliedTemplate,
   OperatorProject,
   OperatorRef,
@@ -8,6 +9,9 @@ import type {
   OperatorReplyPreview,
   OperatorReplyResult,
   OperatorReplyTemplate,
+  OperatorShare,
+  OperatorSharedExcerpts,
+  OperatorShareSource,
   OperatorTemplateChange,
   OperatorTemplateInput,
   OperatorTicketChange,
@@ -32,9 +36,11 @@ import {
 } from "@inquiry-platform/core";
 import { z } from "zod";
 import { AppRepository, type AppRow } from "./db/apps";
+import { ExternalMailDesk } from "./domain/external-mail-desk";
 import { internalFailure, validationFailure } from "./domain/failures";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
+import { inquiryShareContext, shareThread, takeInquiryShare } from "./inquiry-share";
 import { buildServices } from "./services";
 
 const forbidden = {
@@ -119,6 +125,27 @@ const templateChangeSchema = z
   .strict();
 const listTemplatesSchema = z.object({ includeInactive: z.boolean().optional() }).strict();
 const signatureSchema = z.string().max(2000);
+const mailRef = z.string().min(1).max(128);
+/** The shape of an external-mail call; each `input` is checked where it is used. */
+const externalMailSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("conversations"),
+    query: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({ kind: z.literal("markRead"), id: mailRef }),
+  z.object({ kind: z.literal("imports") }),
+  z.object({ kind: z.literal("importDetail"), id: mailRef }),
+  z.object({ kind: z.literal("manualImport"), input: z.unknown() }),
+  z.object({ kind: z.literal("uploadEml"), id: mailRef, bytes: z.instanceof(Uint8Array) }),
+  z.object({ kind: z.literal("approve"), id: mailRef, input: z.unknown() }),
+  z.object({ kind: z.literal("relink"), id: mailRef, threadId: mailRef }),
+  z.object({ kind: z.literal("discard"), id: mailRef }),
+  z.object({ kind: z.literal("identities") }),
+  z.object({ kind: z.literal("outbound"), threadId: mailRef.optional() }),
+  z.object({ kind: z.literal("saveDraft"), input: z.unknown() }),
+  z.object({ kind: z.literal("send"), id: mailRef, revision: z.number().int().min(0) }),
+  z.object({ kind: z.literal("retry"), id: mailRef }),
+]);
 const CLOSING: readonly string[] = ["RESOLVED", "CLOSED"];
 /** A console's outcome, as the report records it. The ticket shows it back
  * through the report projection: CONTENT_REMOVED, NO_ACTION_REQUIRED or OTHER. */
@@ -595,6 +622,118 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       return await this.detail(ticket.id);
     } catch (error) {
       return internalFailure("operator.reply", error);
+    }
+  }
+
+  /** What a console may prepare a share from: the ticket's last mails, no notes. */
+  async shareSource(projectSlug: string, ref: string): Promise<Result<OperatorShareSource>> {
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok) return scoped;
+      const ticket = await this.ticket(scoped.app, ref);
+      if (!ticket) return notFound;
+      const source = await inquiryShareContext(this.services, ticket.id);
+      return source.ok ? { ok: true, value: { messages: source.value.messages } } : source;
+    } catch (error) {
+      return internalFailure("operator.shareSource", error);
+    }
+  }
+
+  /** Seals reviewed excerpts behind a one-time code. The person's next replaces it. */
+  async createShare(
+    projectSlug: string,
+    ref: string,
+    share: unknown,
+    operator: OperatorRef,
+  ): Promise<Result<OperatorShare>> {
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok) return scoped;
+      const actor = this.actor(scoped.grant, operator);
+      if (!actor?.id) return forbidden;
+      const ticket = await this.ticket(scoped.app, ref);
+      if (!ticket?.thread_id) return notFound;
+      return await shareThread(this.env, this.services, ticket.thread_id, share, actor.id);
+    } catch (error) {
+      return internalFailure("operator.createShare", error);
+    }
+  }
+
+  /** Redeems a code of this project, once. The project's MCP server signs its caller in. */
+  async takeShare(projectSlug: string, code: string): Promise<Result<OperatorSharedExcerpts>> {
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok) return scoped;
+      if (typeof code !== "string") return notFound;
+      return await takeInquiryShare(
+        this.env,
+        null,
+        code,
+        Scope.service(scoped.app.id),
+        this.services.features.sharing(),
+      );
+    } catch (error) {
+      return internalFailure("operator.takeShare", error);
+    }
+  }
+
+  /**
+   * External mail of this project. `operator.id` is the bare id listed in
+   * `EXTERNAL_MAIL_OPERATORS`; anybody else finds no such project.
+   */
+  async externalMail(
+    projectSlug: string,
+    raw: ExternalMailOperation,
+    operator: OperatorRef,
+  ): Promise<Result<unknown>> {
+    const parsed = externalMailSchema.safeParse(raw);
+    if (!parsed.success) return validationFailure(parsed.error);
+    const person = operatorSchema.safeParse(operator);
+    if (!person.success) return forbidden;
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok) return scoped;
+      const project = scoped.app.id;
+      const { id } = person.data;
+      const reviewer = { id, canReview: true, canQuarantine: true };
+      const sender = { id, canSend: true };
+      const desk = new ExternalMailDesk(this.env, this.services, Scope.service(project), (work) =>
+        this.ctx.waitUntil(work),
+      );
+      const op = parsed.data;
+      switch (op.kind) {
+        case "conversations":
+          return await desk.conversations(project, reviewer, op.query ?? {});
+        case "markRead":
+          return await desk.conversations(project, reviewer, {}, op.id);
+        case "imports":
+          return await desk.imports(project, reviewer, { kind: "list" });
+        case "importDetail":
+          return await desk.imports(project, reviewer, { kind: "detail", id: op.id });
+        case "manualImport":
+          return await desk.imports(project, reviewer, { kind: "manual", input: op.input });
+        case "uploadEml":
+          return await desk.imports(project, reviewer, {
+            kind: "upload",
+            id: op.id,
+            bytes: op.bytes,
+          });
+        case "approve":
+        case "relink":
+        case "discard":
+          return await desk.imports(project, reviewer, op);
+        case "identities":
+          return await desk.outbound(project, sender, { kind: "identities" });
+        case "outbound":
+          return await desk.outbound(project, sender, { kind: "list", threadId: op.threadId });
+        case "saveDraft":
+          return await desk.outbound(project, sender, { kind: "draft", input: op.input });
+        case "send":
+        case "retry":
+          return await desk.outbound(project, sender, op);
+      }
+    } catch (error) {
+      return internalFailure("operator.externalMail", error);
     }
   }
 

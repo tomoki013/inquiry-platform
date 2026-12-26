@@ -1,10 +1,9 @@
 import type { AdminIdentity } from "@inquiry-platform/core";
-import { can, permissionFor } from "@inquiry-platform/core";
+import { can, inquiryShareMcp, permissionFor } from "@inquiry-platform/core";
 import { Hono } from "hono";
 import type { AdminWebEnv } from "./env";
 import { failure } from "./http";
-import { coreFor, externalMailCoreFor, resolveIdentity } from "./identity";
-import { inquiryMcp } from "./mcp";
+import { coreFor, resolveIdentity } from "./identity";
 import { type AdminApi, registerApiRoutes } from "./routes/api";
 import { requireSafeMutation, securityHeaders } from "./security";
 
@@ -35,9 +34,7 @@ export function createApp() {
       // detail to whoever is asking.
       return failure(c, { code: "UNAUTHORIZED", message: "サインインが必要です。" }, 401);
     }
-    // An external-mail console works its own Project, through a binding scoped to it.
-    const consoleCore = externalMailCoreFor(c.req.raw, c.env);
-    const core = consoleCore === undefined ? coreFor(identity, c.env) : consoleCore;
+    const core = coreFor(identity, c.env);
     if (!core)
       return failure(
         c,
@@ -86,9 +83,8 @@ export function createApp() {
     if (c.env.ENABLE_INQUIRY_MCP !== "true") return c.notFound();
     const identity = c.get("identity");
     if (!can(identity.role, "support:reply")) return c.notFound();
-    const core =
-      (identity.role === "admin" ? c.env.INQUIRY_SHARE_REDEEM : undefined) ?? c.get("core");
-    return inquiryMcp(c.req.raw, c.env.ADMIN_ORIGIN, (code) =>
+    const core = c.get("core");
+    return inquiryShareMcp(c.req.raw, c.env.ADMIN_ORIGIN, (code) =>
       core.takeInquiryShare(code, identity.id),
     );
   });

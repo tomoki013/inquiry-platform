@@ -130,80 +130,6 @@ describe("Cloudflare Access", () => {
     );
   });
 
-  it("accepts the configured Project ID's Access audience on its external-mail route", async () => {
-    serveJwks();
-    const domain = newDomain();
-    const externalAudience = "aud-tag-for-example-console";
-    const projectId = "00000000-0000-4000-8000-000000000001";
-    const externalMailConversations = vi.fn(async () => ({
-      ok: true as const,
-      value: { items: [], total: 0 },
-    }));
-    const response = await createApp().fetch(
-      get(`/api/external-mail/${projectId}/conversations`, {
-        "Cf-Access-Jwt-Assertion": await token({ domain, audience: externalAudience }),
-      }),
-      env({
-        ACCESS_TEAM_DOMAIN: domain,
-        ACCESS_AUD: AUD,
-        EXTERNAL_MAIL_CONSOLES: {
-          "https://admin.example.com": {
-            audience: externalAudience,
-            projectId,
-          },
-        },
-        ADMIN_CORE: { ...coreStub, externalMailConversations },
-      }),
-      ctx,
-    );
-    expect(response.status).toBe(200);
-    expect(externalMailConversations).toHaveBeenCalledWith(
-      projectId,
-      expect.objectContaining({ id: "access-subject-id" }),
-      {},
-    );
-  });
-
-  it("does not apply an external-mail audience to another Project ID or Origin", async () => {
-    serveJwks();
-    const domain = newDomain();
-    const externalAudience = "aud-tag-for-example-console";
-    const projectId = "00000000-0000-4000-8000-000000000001";
-    const assertion = await token({ domain, audience: externalAudience });
-    const configured = env({
-      ACCESS_TEAM_DOMAIN: domain,
-      ACCESS_AUD: AUD,
-      EXTERNAL_MAIL_CONSOLES: {
-        "https://admin.example.com": {
-          audience: externalAudience,
-          projectId,
-        },
-      },
-    });
-    const otherProject = await createApp().fetch(
-      get("/api/external-mail/00000000-0000-4000-8000-000000000002/conversations", {
-        "Cf-Access-Jwt-Assertion": assertion,
-      }),
-      configured,
-      ctx,
-    );
-    const otherOrigin = await createApp().fetch(
-      new Request(`https://other.example.com/api/external-mail/${projectId}/conversations`, {
-        headers: { "Cf-Access-Jwt-Assertion": assertion },
-      }),
-      configured,
-      ctx,
-    );
-    const otherRoute = await createApp().fetch(
-      get("/api/dashboard", { "Cf-Access-Jwt-Assertion": assertion }),
-      configured,
-      ctx,
-    );
-    expect(otherProject.status).toBe(401);
-    expect(otherOrigin.status).toBe(401);
-    expect(otherRoute.status).toBe(401);
-  });
-
   it("refuses a request with no token", async () => {
     const response = await createApp().fetch(
       get("/api/dashboard"),
@@ -759,6 +685,13 @@ it("exposes only reviewed excerpts through the dedicated inquiry MCP", async () 
   }
   expect((await call("tools/list", undefined, "support", "/mcp")).status).toBe(404);
   expect((await call("tools/list", undefined, "viewer")).status).toBe(404);
+  for (const [asked, answered] of [
+    ["2025-06-18", "2025-06-18"],
+    ["1999-01-01", "2025-11-25"],
+  ])
+    expect(await (await call("initialize", { protocolVersion: asked })).json()).toMatchObject({
+      result: { protocolVersion: answered },
+    });
   const list = await (await call("tools/list")).json<{
     result: { tools: Array<{ name: string }> };
   }>();

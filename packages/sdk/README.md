@@ -172,6 +172,31 @@ Who may use the console is your admin's authentication; the platform records
 log. Point notification links at your console with the deployment seed's
 `mailSettings[].ticketUrlTemplate`.
 
+### Sharing one inquiry with an AI client
+
+```ts
+const source = await tickets.shareSource(ticket.id); // the last mails, never a note
+const share = await tickets.createShare(
+  ticket.id,
+  { reviewed: true, messages: [{ speaker: "customer", text: "…" }] },
+  { id: operatorId },
+);
+// share.value.token: one use, ten minutes; the operator's next share replaces it.
+```
+
+The project's own MCP server signs its caller in and then redeems the code. Only
+a binding of the same project can. `inquiryShareMcp` is a ready server with that
+one tool, for a project that has none:
+
+```ts
+return inquiryShareMcp(request, null, (code) => tickets.takeShare(code));
+```
+
+### External mail
+
+`tickets.externalMail(operation, { id })` works the project's external mail. The
+`id` must be listed for the project in the deployment's `EXTERNAL_MAIL_OPERATORS`.
+
 ## Operator API
 
 基盤全体を運用する画面、CLI、自動化は gateway の API を呼びます（Access の背後）。Project 自身の管理画面は上の `ProjectOperator` を使います。ブラウザから別 Origin へ直接呼ぶ CORS は提供しないため、同一 Origin または利用者側の BFF を使ってください。

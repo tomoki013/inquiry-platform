@@ -22,7 +22,7 @@
 1. サービスを Project Registry に登録し、専用テーブルと非公開 R2 を準備する。暗号化キー、操作ロール、管理画面リンク、通知チャネル、分類マスタ、署名、通常受付の自動返信設定、保持期限をデプロイ側で設定する。管理画面からはサービスの操作権限と設定権限を分ける。 [Project の保存領域](project-storage.md)・[非公開ストレージ](private-storage.md)・[通知設定](notifications.md)
 2. `contact@example.com` を通常受信宛先として既存ルールに登録する。既存運営受信箱への転送設定を確認する。取り込み用には別の完全一致ルールを作り、操作者ごとに `import-<ランダム値>@example.com` のような宛先を割り当てる。許可された転送元と Project の組み合わせ、宛先の失効手順、隔離の担当者を設定する。取り込みルールは既定転送や catch-all と分け、同じアドレスを送信元登録に使わない。 [現行の受信ルーティング設定](deployment.md)・[Email Routing の処理順](https://developers.cloudflare.com/email-service/concepts/email-lifecycle/)
 3. Resend で送信に使用するドメインと DNS の検証状態を確認する。許可する From と Reply-To をサービス専用 Identity として登録し、対象ドメイン用の送信キーを Secret に置く。Reply-To のルーティング先、署名、通知先を確認する。導入側の署名付き webhook は `sent`、`delivered`、`delivery_delayed`、`failed`、`bounced`、`complained`、抑止イベントを処理対象とする。既存の Message-ID 受付との互換性を確認する。 [現行の配送設定](deployment.md)・[Resend の検証済みドメイン](https://resend.com/docs/dashboard/domains/introduction)・[Resend のイベント](https://resend.com/docs/webhooks/event-types)
-4. 既存管理画面と Access Gateway を同一 Origin の運用経路で接続する。対象 Project の閲覧・取り込み・承認・送信・設定の権限を検証する。別 Project の ID でのアクセスを拒否することを確認する。 [運用クライアントの接続](../../README.md#operator-api-から使う)
+4. 既存管理画面の API を `ProjectOperator` の `externalMail` に接続する。対象 Project の閲覧・取り込み・承認・送信・設定の権限を検証する。別 Project の ID でのアクセスを拒否することを確認する。 [運用クライアントの接続](../../README.md#operator-api-から使う)
 5. 変更をステージングに反映し、架空の相手とモック配送で、取り込み、送信受付、配信、後続返信、バウンス、既存フォームの動作を確認する。受信 MX が付けた認証結果の実物確認が必要な場合は、承認された試験環境と管理下の受信箱を使用する。承認後、対象サービスだけを有効化する。
 
 ## デプロイ設定
@@ -34,10 +34,9 @@
 | Core | `PROJECT_MAIL_PROVIDERS` | Project ID ごとに送信キーと `senderAddresses` の完全一致許可リストを設定する。`senderDomains` は本人確認に使わない |
 | Core | `EXTERNAL_MAIL_RETENTION_DAYS` | Project ID ごとに終了した対外会話の保持日数。承認済みの値を明示する。通常の問い合わせには適用しない |
 | Core | `EXTERNAL_MAIL_REVIEW_URLS` | Project ID ごとの取り込み確認画面の HTTPS URL。任意。通知には既存の共有通知基盤を使用する |
-| Gateway | `EXTERNAL_MAIL_CONSOLES` | 既存管理画面の Origin をキーに `{ audience, projectId }` を指定する。`projectId` は外部メールAPIのURLに含める不変Project ID。別 audience のJWTは設定済みOriginと一致するProject IDの対外メールAPIに限って使用できる |
 | 受信 Worker | `MAIL_IMPORT_ROUTES` | Secret に `[{ address, projectSlug, operatorEmail, operatorId }]` を設定する。宛先は `import-` と 32〜64 桁のランダムな16進数から作る |
 | 受信 Worker | `MAIL_IMPORT_TRUST_CLOUDFLARE_MX` | Cloudflare が受信 MX であり、ステージングの実メッセージで先頭認証結果を確認した場合に `"true"`。それまでは設定済み操作者の転送を隔離する |
-| 既存管理画面 | Gateway binding | 初回導入先の場合は build 時に `EXTERNAL_MAIL_GATEWAY_WORKER` を設定し、`/api/external-mail/*` を Gateway に中継する |
+| 既存管理画面の API | `ProjectOperator` binding | `createProjectOperatorClient(...).externalMail(operation, { id })` を呼ぶ。`id` は自分で認証した操作者の Access subject ID で、`EXTERNAL_MAIL_OPERATORS` に登録した値と一致させる |
 | 導入側 API | 署名済み Resend webhook | 新しい送信に付く `external_mail_send` タグを識別し、`Intake` の `/internal/projects/<slug>/mail-delivery-events` に結果を送る |
 
 共有通知基盤の設定は [Support 通知](notifications.md#shared-notification-hub) を参照。通常の新着には既存の受付通知、取り込み・確認・返信・失敗・バウンスには対外メールのイベントを送る。

@@ -818,6 +818,29 @@ describe("external mail import review", () => {
       .run();
   }
 
+  it("opens external mail to a listed operator of the project's own console", async () => {
+    const { env } = await setup();
+    const ctx = createExecutionContext();
+    Object.defineProperty(ctx, "props", { value: { caller: "orbit-api", projects: ["orbit"] } });
+    const own = new ProjectOperator(ctx, env as never);
+    expect(await own.externalMail("orbit", { kind: "imports" }, { id: reviewer.id })).toEqual({
+      ok: true,
+      value: [],
+    });
+    expect(
+      await own.externalMail("orbit", { kind: "conversations" }, { id: reviewer.id }),
+    ).toMatchObject({ ok: true, value: { items: expect.any(Array) } });
+    expect(await own.externalMail("orbit", { kind: "imports" }, { id: "stranger" })).toMatchObject({
+      error: { code: "NOT_FOUND" },
+    });
+    expect(await own.externalMail("prism", { kind: "imports" }, { id: reviewer.id })).toMatchObject(
+      { error: { code: "FORBIDDEN" } },
+    );
+    expect(
+      await own.externalMail("orbit", { kind: "drop" } as never, { id: reviewer.id }),
+    ).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+  });
+
   it("files authenticated operator CC copies once and routes partner replies without receipts", async () => {
     const { project, env, registry } = await setup();
     await ensureOutboundCategory();
