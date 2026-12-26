@@ -1,3 +1,4 @@
+import type { ModerationPlatform } from "./domain/forwarded-reports";
 import type { NotificationHub } from "./domain/notification-hub";
 import type { HeldContacts } from "./held-contacts";
 
@@ -65,6 +66,12 @@ export interface AdminCoreEnv {
    * only publishes sanitized ticket events to it.
    */
   NOTIFICATION_HUB?: NotificationHub;
+  /**
+   * The moderation platform. Takes the reports of every project whose
+   * `PROJECT_FEATURES` say `moderationPlatform`; without the binding those
+   * wait here.
+   */
+  MODERATION?: ModerationPlatform;
   /**
    * Holds contacts while the database cannot take them (`held-contacts.ts`).
    * Unset means such a contact is refused, and the form has to say so.

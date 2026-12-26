@@ -19,6 +19,8 @@ export async function recordMailReceipt(
   db: D1Database,
   projectSlug: string,
   request: Request,
+  /** Mail to a reporter is recorded elsewhere (`ForwardedReports`). */
+  other?: (projectId: string, transportId: string, messageId: string) => Promise<boolean>,
 ): Promise<Response> {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > 2048) return json({ error: "TOO_LARGE" }, 413);
@@ -44,7 +46,12 @@ export async function recordMailReceipt(
       provider_message_id: string | null;
       message_id_checked_at: string | null;
     }>();
-  if (!row) return json({ error: "NOT_FOUND" }, 404);
+  if (!row) {
+    const { transportId, messageId } = parsed.data;
+    return (await other?.(app.id, transportId, messageId))
+      ? json({ recorded: true }, 200)
+      : json({ error: "NOT_FOUND" }, 404);
+  }
   if (
     row.provider_message_id &&
     row.message_id_checked_at &&

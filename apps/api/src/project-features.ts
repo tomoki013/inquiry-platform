@@ -40,6 +40,8 @@ const project = z
     inquiry: domain.optional(),
     report: domain.optional(),
     inquiryShare: z.boolean().default(false),
+    /** New reports go to the moderation platform (`MODERATION`). Earlier ones stay here. */
+    moderationPlatform: z.boolean().default(false),
   })
   .strict();
 const legacy = domain.parse({
@@ -71,6 +73,8 @@ export function projectFeatures(raw: unknown) {
     (id: string | undefined, kind: Domain): DomainFeatures => configured(id, kind) ?? legacy,
     {
       configured,
+      moderationPlatform: (id: string) =>
+        Object.hasOwn(projects, id) && projects[id]?.moderationPlatform === true,
       sharing: () =>
         Object.keys(projects).filter((id) => {
           return (

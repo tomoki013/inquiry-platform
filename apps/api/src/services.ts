@@ -13,6 +13,7 @@ import { DashboardService } from "./domain/dashboard-service";
 import { DeliveryError, DeliveryJobs } from "./domain/delivery-jobs";
 import type { DirectOperatorMailResult } from "./domain/external-mail-imports";
 import { ExternalMailImports } from "./domain/external-mail-imports";
+import { ForwardedReports } from "./domain/forwarded-reports";
 import { InboundJobs } from "./domain/inbound-jobs";
 import { ModerationRegistry } from "./domain/moderation";
 import { publishTicketNotice } from "./domain/notification-hub";
@@ -96,8 +97,11 @@ function buildLocalServices(
     },
   );
   let inbound: InboundJobs;
+  let forwarded: ForwardedReports;
   const jobs = new DeliveryJobs(env.DB, async (row) => {
     if (row.kind === "inbound_email") return inbound.process(row);
+    if (["report_forward", "report_receipt", "report_reply"].includes(row.kind))
+      return forwarded.perform(row);
     const payload = JSON.parse(row.payload);
     if (row.kind === "failure_alert") {
       const original = await env.DB.prepare(
@@ -214,6 +218,7 @@ function buildLocalServices(
     features,
     reviewMail,
     directOperatorMail,
+    (mail, options) => forwarded.receive(mail, options),
   );
 
   replyService = new ReplyService(env.DB, support, supportService, templates, apps, audit, mail, {
@@ -228,8 +233,17 @@ function buildLocalServices(
     delivery,
     features,
   });
+  forwarded = new ForwardedReports(
+    env.DB,
+    jobs,
+    replyService,
+    features,
+    env.MODERATION,
+    env.HASH_PEPPER,
+  );
 
   return {
+    forwarded,
     branding,
     delivery,
     features,

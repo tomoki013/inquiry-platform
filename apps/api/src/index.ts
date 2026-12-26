@@ -999,4 +999,5 @@ export { HeldContacts } from "./held-contacts";
 export { InquiryOperations } from "./inquiry-operations";
 export { HeldIntake, Intake } from "./intake";
 export { ProjectOperator } from "./project-operator";
+export { ReporterMail } from "./reporter-mail";
 export { AdminCore, sha256Hex };

@@ -10,7 +10,9 @@ import type {
   Result,
 } from "@inquiry-platform/core";
 import {
+  ATTACHMENT_FILENAME_HEADER,
   contactSubmissionSchema,
+  createReportInputSchema,
   fail,
   intakePropsSchema,
   ok,
@@ -249,6 +251,9 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       );
       if (!verified.ok) return verified;
       const protection = verified.value;
+      const forwarded = this.services.forwarded;
+      const sent = await forwarded.find(app.id, input.externalReportId.trim());
+      if (sent) return ok(await forwarded.receipt(sent));
       if (protection?.sourceId)
         return ok({
           ...(await this.receipt("report", protection.sourceId)),
@@ -260,25 +265,38 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       if (existing && (await reports.findRow(existing.id))?.app_slug !== input.projectSlug) {
         return taken;
       }
+      const submission = {
+        appSlug: input.projectSlug,
+        externalReportId: input.externalReportId,
+        contextExternalId: input.contextId,
+        contentType: input.targetType,
+        contentExternalId: input.targetId,
+        // Raw ids; `ReportService` pseudonymises them with the pepper only
+        // this Worker holds.
+        reporterRefHash: input.reporterId,
+        authorRefHash: input.targetOwnerId,
+        reasonCode: input.reason,
+        reporterEmail: input.reporterEmail,
+        detail: input.description,
+        snapshotText: input.snapshotText,
+        priority: input.priority ?? "normal",
+        evidenceExpected: input.evidenceExpected,
+        reportedAt: input.reportedAt,
+      };
+      // A report that is already here stays here, whatever the setting says now.
+      if (!existing && this.services.features.moderationPlatform(app.id)) {
+        const report = createReportInputSchema.safeParse(submission);
+        if (!report.success) return validationFailure(report.error);
+        const receipt = await forwarded.accept(
+          { id: app.id, slug: input.projectSlug },
+          report.data,
+          protection?.verification.statement,
+        );
+        this.ctx.waitUntil(forwarded.sendReceipt(receipt.reportId));
+        return ok(receipt);
+      }
       const created = await this.services.reports.create(
-        {
-          appSlug: input.projectSlug,
-          externalReportId: input.externalReportId,
-          contextExternalId: input.contextId,
-          contentType: input.targetType,
-          contentExternalId: input.targetId,
-          // Raw ids; `ReportService` pseudonymises them with the pepper only
-          // this Worker holds.
-          reporterRefHash: input.reporterId,
-          authorRefHash: input.targetOwnerId,
-          reasonCode: input.reason,
-          reporterEmail: input.reporterEmail,
-          detail: input.description,
-          snapshotText: input.snapshotText,
-          priority: input.priority ?? "normal",
-          evidenceExpected: input.evidenceExpected,
-          reportedAt: input.reportedAt,
-        },
+        submission,
         this.actor(grant),
         protection?.verification.statement,
       );
@@ -348,11 +366,27 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
     if (receipt && request.method === "POST") {
       const slug = receipt[1] as string;
       if (!grant.projects.includes(slug)) return json({ error: "FORBIDDEN" }, 403);
-      return recordMailReceipt(await this.services.registry.forSlug(slug), slug, request);
+      return recordMailReceipt(
+        await this.services.registry.forSlug(slug),
+        slug,
+        request,
+        (projectId, transportId, messageId) =>
+          this.services.forwarded.confirm(projectId, transportId, messageId),
+      );
     }
     const match = /^\/internal\/reports\/([^/]+)\/attachments$/.exec(new URL(request.url).pathname);
     if (!match || request.method !== "PUT") return json({ error: "NOT_FOUND" }, 404);
     const reportId = decodeURIComponent(match[1] as string);
+    const forwarded = await this.services.forwarded.byId(reportId);
+    if (forwarded) {
+      if (!grant.projects.includes(forwarded.slug)) return json({ error: "NOT_FOUND" }, 404);
+      const headers = request.headers;
+      return this.services.forwarded.putEvidence(forwarded, request.body, {
+        contentType: headers.get("Content-Type") ?? "application/octet-stream",
+        filename: headers.get(ATTACHMENT_FILENAME_HEADER) ?? undefined,
+        createdAt: headers.get("X-Evidence-Created-At") ?? undefined,
+      });
+    }
     const row = await new ReportRepository(this.services.db).findRow(reportId);
     // Another project's report answers exactly like a missing one.
     if (!row || !grant.projects.includes(row.app_slug)) return json({ error: "NOT_FOUND" }, 404);

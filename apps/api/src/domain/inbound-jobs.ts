@@ -37,6 +37,11 @@ export class InboundJobs {
       parsed: ParsedInboundEmail,
       envelopeTo: string,
     ) => Promise<DirectOperatorMailResult | undefined>,
+    /** Takes a reporter's answer about a report the moderation platform decides. */
+    private readonly reporterMail?: (
+      mail: ParsedInboundEmail,
+      options: { messageId: string; project?: string },
+    ) => Promise<boolean>,
   ) {}
   private async service(projectSlug: string): Promise<string> {
     if (projectSlug) {
@@ -107,6 +112,14 @@ export class InboundJobs {
         )
       : undefined;
     if (direct?.kind === "held") return () => bucket.delete(payload.key);
+    if (
+      !direct &&
+      (await this.reporterMail?.(parsed, {
+        messageId: parsed.messageId ?? row.id,
+        ...(payload.projectSlug ? { project: payload.projectSlug } : {}),
+      }))
+    )
+      return () => bucket.delete(payload.key);
     const result =
       direct?.kind === "stored"
         ? ok(direct.value)

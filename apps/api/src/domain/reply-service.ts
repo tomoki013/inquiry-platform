@@ -368,15 +368,24 @@ export class ReplyService {
     reportId: string,
   ): Promise<{ body: string; subject?: string } | null> {
     const thread = await this.support.findThread(threadId);
-    const appId = thread?.app_id ?? undefined;
-    const key = appId ? this.addresses.delivery?.(appId)?.reportReceiptTemplate : undefined;
-    if (!thread || !appId || !key) return null;
+    return thread?.app_id
+      ? this.reportReceipt(thread.app_id, reportId, thread.requester_name ?? undefined)
+      : null;
+  }
+
+  async reportReceipt(
+    appId: string,
+    reportId: string,
+    userName?: string,
+  ): Promise<{ body: string; subject?: string } | null> {
+    const key = this.addresses.delivery?.(appId)?.reportReceiptTemplate;
+    if (!key) return null;
     const template = await this.templates.findByKey(key);
     if (!template?.isActive || template.appId !== appId) return null;
     const app = await this.apps.findById(appId);
     const values = {
       appName: app?.name ?? undefined,
-      userName: thread.requester_name ?? undefined,
+      userName,
       supportUrl: app?.support_url ?? (await this.addressesFor(appId)).defaultSupportUrl,
     };
     const render = (text: string) =>
@@ -627,6 +636,34 @@ export class ReplyService {
     }
   }
 
+  /** Mail about a report that has no conversation here: who it is from, and the
+   * body as a project's report mail always ends — reference, closing, signature. */
+  async letter(
+    appId: string,
+    text: string,
+    options: { automatic: boolean; reference: string },
+  ): Promise<{
+    sender: Awaited<ReturnType<ReplyService["addressesFor"]>>;
+    text: string;
+    signature: string;
+  }> {
+    const sender = await this.addressesFor(appId, true);
+    const features = this.addresses.features?.(appId, "report");
+    const signed =
+      features?.signature !== false &&
+      (options.automatic ? features?.receiptSignature : features?.replySignature) !== false;
+    const signature = signed
+      ? (await this.templates.signature(appId))?.trim() || sender.defaultSignature.trim()
+      : "";
+    const body = (await this.unsigned(appId, text)).trimEnd();
+    const closing =
+      signed && (!options.automatic || sender.receiptClosing) ? sender.replyClosing : "";
+    const parts = [body];
+    if (!body.includes(options.reference)) parts.push(options.reference);
+    if (closing && !body.endsWith(closing)) parts.push(closing);
+    return { sender, text: [...parts, signature].join("\n\n"), signature };
+  }
+
   // ---- signatures --------------------------------------------------------
 
   async listSettings(): Promise<Result<AppMailSettings[]>> {
@@ -669,11 +706,15 @@ export class ReplyService {
 
   private async withoutSignature(threadId: string, text: string): Promise<string> {
     const thread = await this.support.findThread(threadId);
-    const configured = await this.templates.signature(thread?.app_id ?? undefined);
+    return this.unsigned(thread?.app_id ?? undefined, text);
+  }
+
+  private async unsigned(appId: string | undefined, text: string): Promise<string> {
+    const configured = await this.templates.signature(appId);
     let body = text;
     for (const signature of [
       configured,
-      (await this.addressesFor(thread?.app_id ?? undefined)).defaultSignature,
+      (await this.addressesFor(appId)).defaultSignature,
       this.addresses.defaultSignature,
       ...this.addresses.legacySignatures,
     ]) {
