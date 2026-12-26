@@ -725,7 +725,8 @@ export class ReplyService {
     return body;
   }
 
-  async refreshMessageIds(threadId?: string): Promise<void> {
+  /** @param _since Only mail sent after this; see `buildServices`, which looks across projects. */
+  async refreshMessageIds(threadId?: string, _since?: string): Promise<void> {
     const { results } = await this.db
       .prepare(`SELECT m.id, m.transport_id, t.app_id FROM support_messages m
       JOIN support_threads t ON t.id=m.thread_id

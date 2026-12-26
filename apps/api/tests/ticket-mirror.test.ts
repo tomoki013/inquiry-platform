@@ -199,3 +199,35 @@ it("compares both sides and names the tickets that differ", async () => {
     { project: "orbit", total: 2, differing: 1, numbers: [number(b)] },
   ]);
 });
+
+it("asks the mail provider about recent mail only in a scheduled run", async () => {
+  const [recent, old] = [await open("Recent"), await open("Old")];
+  const sent = (id: string, thread: string, at: Date) =>
+    testEnv.DB.prepare(
+      "INSERT INTO support_messages(id,thread_id,direction,sender,recipient,body_text,transport_id,created_at) VALUES(?,?,'outbound','a@example.com','b@example.com','Hello',?,?)",
+    )
+      .bind(id, thread, `transport-${id}`, at.toISOString())
+      .run();
+  await sent("new-1", recent, new Date());
+  await sent("new-2", recent, new Date());
+  await sent("old-1", old, new Date(Date.now() - 30 * 86_400_000));
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(String(url).split("/").pop() as string);
+    return new Response("{}", { status: 404 });
+  });
+  const mail = {
+    MAIL_API_KEY: "key",
+    PROJECT_MAIL_PROVIDERS: { [app]: { apiKeyBinding: "MAIL_API_KEY", lookupMessageIds: true } },
+  };
+  try {
+    const core = new AdminCore({ waitUntil() {} } as never, { ...env, ...mail } as never);
+    await core.scheduled();
+    expect(asked.sort()).toEqual(["transport-new-1", "transport-new-2"]);
+    asked.length = 0;
+    await buildServices({ ...env, ...mail } as never, () => {}).reply.refreshMessageIds();
+    expect(asked.sort()).toEqual(["transport-new-1", "transport-new-2", "transport-old-1"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

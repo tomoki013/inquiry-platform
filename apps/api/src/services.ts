@@ -466,7 +466,7 @@ export function buildServices(
     ["row"],
   );
 
-  base.reply.refreshMessageIds = async (threadId?: string) => {
+  base.reply.refreshMessageIds = async (threadId?: string, since = "") => {
     if (threadId) {
       const database = await registry.forRecord("thread", threadId, await scope);
       if (database) await local(database).reply.refreshMessageIds(threadId);
@@ -475,14 +475,19 @@ export function buildServices(
     // Query once through aggregate storage; route each update by message owner.
     const rows = await db
       .prepare(
-        "SELECT id FROM support_messages WHERE provider_message_id IS NULL AND transport_id IS NOT NULL ORDER BY message_id_checked_at,created_at DESC LIMIT 50",
+        "SELECT id FROM support_messages WHERE provider_message_id IS NULL AND transport_id IS NOT NULL AND created_at>=? ORDER BY message_id_checked_at,created_at DESC LIMIT ?",
       )
+      .bind(since, since ? 10 : 50)
       .all<{ id: string }>();
+    const done = new Set<string>();
     for (const row of rows.results) {
       const database = await registry.forRecord("message", row.id, await scope);
       if (!database) continue;
       const thread = await new SupportRepository(database).messageThreadId(row.id);
-      if (thread) await local(database).reply.refreshMessageIds(thread);
+      // One look covers every message of the thread.
+      if (!thread || done.has(thread)) continue;
+      done.add(thread);
+      await local(database).reply.refreshMessageIds(thread);
     }
   };
   base.reports.retryReceipts = async () => {

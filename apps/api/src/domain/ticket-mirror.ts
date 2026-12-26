@@ -45,7 +45,7 @@ const projectsSchema = z.record(
 );
 
 /** Each ticket is one call to the other platform, and a run may make only so many. */
-const PER_RUN = 20;
+const PER_RUN = 8;
 /** One ticket may be the problem; this many are the other platform. */
 const GIVE_UP = 3;
 const FULL_PAGE = 100;
@@ -104,8 +104,9 @@ export class TicketMirror {
     return Boolean(this.platform) && Object.keys(this.projects).length > 0;
   }
 
-  async run(): Promise<void> {
-    if (!this.enabled) return;
+  /** @returns whether nothing is left to send. */
+  async run(): Promise<boolean> {
+    if (!this.enabled) return false;
     const rows = await this.changed();
     const known = new Set<string>();
     let failures = 0;
@@ -119,6 +120,7 @@ export class TicketMirror {
       if (!(await this.send(row, target.project)) && ++failures === GIVE_UP) break;
     }
     if (rows.length > 0) log("sent", { tickets: rows.length });
+    return failures === 0 && rows.length < PER_RUN;
   }
 
   /** Tickets that are not over there as they are here. */

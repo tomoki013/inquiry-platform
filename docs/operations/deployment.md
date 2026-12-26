@@ -266,10 +266,10 @@ Project ごとに、チケットを独立したチケット基盤へ写せる。
 | `TICKET_PLATFORM`（`bindings.worker`、`Tickets`） | `props` は写す Project だけ、`can` は `read` / `import` / `admin` |
 | `TICKET_PLATFORM_V1`（`bindings.worker`、`TicketsV1`） | 比較に使う。`can` は `read` だけ |
 
-- 定期実行（5 分ごと）が、前回から変わったチケットを 1 回 20 件まで送る。相手が止まっていても受付には影響せず、復旧後に追いつく。送った時点の状態は `ticket_mirrors` に残る
+- 定期実行（5 分ごと）が、前回から変わったチケットを 1 回 8 件まで送る。相手が止まっていても受付には影響せず、復旧後に追いつく。送った時点の状態は `ticket_mirrors` に残る
 - 送るのは件名・状態・優先度・期限・履歴の種類・内部メモ・関連付け。メッセージ本文とメールアドレスは送らない
 - 相手に Project や種類が無ければ、閲覧専用（`copied`）で登録する。すでにある設定は変えない
-- 1 時間に 1 回、両方の一覧を突き合わせて `ticket_mirror.compared` をログに出す。`differing` が 0 なら、件数・番号・状態・優先度・SLA が一致している。直前の変更がまだ届いていないと一時的に出る
+- 1 時間に 1 回、送り残しがないときに両方の一覧を突き合わせて `ticket_mirror.compared` をログに出す。`differing` が 0 なら、件数・番号・状態・優先度・SLA が一致している。直前の変更がまだ届いていないと一時的に出る
 - `ticket_mirrors.outcome`: `imported`＝写した、`waiting`＝次回もう一度送る、`refused`＝相手が受け付けない内容、`diverged`＝相手側で先に変更された。後の 2 つは人が確認する
 
 有効にする前に migration `0033_ticket_mirrors.sql` を適用する。やめるときは `TICKET_PROJECTS` から外す。

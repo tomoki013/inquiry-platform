@@ -753,8 +753,8 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   /** Copies changed tickets every run, and once an hour checks that both sides agree. */
   private async mirrorTickets(): Promise<void> {
     const { mirror, tickets } = this.services;
-    await mirror.run();
-    if (new Date().getUTCMinutes() >= 5) return;
+    // Comparing while tickets are still on their way would only report those.
+    if (!(await mirror.run()) || new Date().getUTCMinutes() >= 5) return;
     await mirror.compare(async (service_id, query) => {
       const page = await tickets.list({ ...query, service_id });
       if (!page.ok) throw new Error(page.error.code);
@@ -796,7 +796,12 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     await this.services.reply
       .retryInquiryReceipts()
       .catch(() => console.log(JSON.stringify({ event: "inquiry_receipt.retry_failed" })));
-    await this.services.reply.refreshMessageIds();
+    // A run may make 50 requests on Cloudflare's free plan, and each look at the mail
+    // provider is one. It forgets old mail, so asking about it again never helps.
+    await this.services.reply.refreshMessageIds(
+      undefined,
+      new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    );
     if (this.env.EXTERNAL_MAIL_OPERATORS !== undefined) {
       await this.externalImports()
         .expire()
