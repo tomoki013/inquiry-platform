@@ -1,6 +1,6 @@
 # Architecture
 
-最終更新: 2026-10-15。調査結果・判断は [storage redesign](storage-redesign.md)、移行手順は
+最終更新: 2026-12-27。調査結果・判断は [storage redesign](storage-redesign.md)、移行手順は
 [Project storage](../operations/project-storage.md)。
 
 ```mermaid
@@ -20,6 +20,12 @@ flowchart TB
   Core --> R2[(Private R2 project/domain namespace)]
   Moderation -->|prepare / sign / complete| Adapter[Project ModerationAdapter]
 ```
+
+## チケットと通報を別の基盤に任せるとき
+
+Projectごとに、チケットの状態は `TICKET_PLATFORM`、通報の審査は `MODERATION` のWorkerへ任せられる。
+上の図のTicketとModerationの表は、任せたProjectでは正ではなくなり、切り替えた時点の記録として残る。
+`Intake` と `ProjectOperator` の形は変わらない。手順は [tickets.md](../operations/tickets.md)。
 
 ## 境界と共通機能
 
