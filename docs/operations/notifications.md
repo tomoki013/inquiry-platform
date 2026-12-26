@@ -24,6 +24,9 @@ Project → Intake.submitContact / Intake.submitReport
 配送ジョブの失敗
       └─ メール、または notification_hub の delivery.failed（処理の種類と管理画面のリンク）
 
+D1 が書き込めない間の問い合わせ → HeldContacts
+      └─ notification_hub   : contact.waiting（Project だけ。[Held contacts](deployment.md#held-contacts)）
+
 既存の会話へのメール返信 → Core: D1 batch (message + 配送ジョブ)
       └─ notification_hub   : mail.reply_received「返信が届きました」（番号と HTTPS リンク）
 ```

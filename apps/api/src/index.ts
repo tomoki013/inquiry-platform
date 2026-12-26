@@ -995,7 +995,8 @@ async function stream(
   });
 }
 
+export { HeldContacts } from "./held-contacts";
 export { InquiryOperations } from "./inquiry-operations";
-export { Intake } from "./intake";
+export { HeldIntake, Intake } from "./intake";
 export { ProjectOperator } from "./project-operator";
 export { AdminCore, sha256Hex };

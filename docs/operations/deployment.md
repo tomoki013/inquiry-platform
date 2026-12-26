@@ -237,6 +237,27 @@ Service Binding は相手の Worker が存在しないと作れないので、�
 
 ロールバックは直前の tag で `deploy all`。migration は forward-only で、古いコードは新しい列・表を無視するので D1 は戻さない。
 
+## Held contacts
+
+D1 が書き込めない間も、`Intake.submitContact` は問い合わせを受け付ける。Core の Durable Object `HeldContacts` が暗号化して保存し（鍵は `PII_ENCRYPTION_KEYS`）、復旧後に同じ `idempotencyKey` で登録し直す。二重の Ticket にはならない。Project 側の実装は要らない。
+
+- 再試行は 1 分後、その後 5 分おき、1 時間を過ぎたら 30 分おき。登録できたら消し、登録できない間は消さない
+- 待っている間は、通知基盤へ `contact.waiting` を Project ごとに最初と 1 日 1 回送る。本文・件名・氏名・メールアドレスは載せない
+- 呼び出し元への返事は成功で、`ticketNumber` は `null`、`receiptId` は空文字になる。受付メールは登録できたときに送る
+- 対象は基盤側の失敗だけ。入力の誤りや権限のない Project は、そのまま断る。`turnstileToken` を基盤で検証する受付と、通報・添付は保存しない
+- Core の Worker 自体が応答しないときは保存できない。呼び出し元には失敗が返る
+
+設定は `api.config.ts` の `exports` と `env` の 2 か所。`env` の `HELD_CONTACTS` が無ければ保存せず、これまでどおり失敗を返す。
+
+```ts
+exports: { HeldContacts: exports.durableObject({ storage: "sqlite" }) },
+env: {
+  HELD_CONTACTS: bindings.durableObject({ worker: "<Core の Worker 名>", exportName: "HeldContacts" }),
+}
+```
+
+**初回のデプロイのあとは、それより前の version や tag に戻せない**（Durable Object の追加をまたぐ rollback は Cloudflare が拒否する）。止めるときは `env` の `HELD_CONTACTS` だけを外してデプロイする。`exports` は残す。保存済みの分の再試行は続く。`exports` を `deleted` にすると、保存済みの問い合わせも消える。
+
 ## Project専用ストレージのrelease
 
 0015〜0019は共通schemaの準備。Projectごとの実名・prefix・生成migrationはデプロイ側に置く。
