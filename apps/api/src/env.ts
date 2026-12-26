@@ -1,4 +1,5 @@
 import type { NotificationHub } from "./domain/notification-hub";
+import type { HeldContacts } from "./held-contacts";
 
 /**
  * Everything the platform API Worker is given.
@@ -64,6 +65,11 @@ export interface AdminCoreEnv {
    * only publishes sanitized ticket events to it.
    */
   NOTIFICATION_HUB?: NotificationHub;
+  /**
+   * Holds contacts while the database cannot take them (`held-contacts.ts`).
+   * Unset means such a contact is refused, and the form has to say so.
+   */
+  HELD_CONTACTS?: DurableObjectNamespace<HeldContacts>;
   /**
    * Keyed hash for pseudonymising the reporting apps' user ids. A plain SHA-256
    * of a UUID is reversible by anybody holding the same UUID list, which the

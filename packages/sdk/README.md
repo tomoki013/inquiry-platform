@@ -68,6 +68,10 @@ A Project that wants to carry out moderation decisions itself implements the
 here) as a `WorkerEntrypoint` and is registered in the deployment's
 `SIGNED_MODERATION`.
 
+## When the platform's database is down
+
+`createContact` still succeeds: the platform holds the contact, encrypted, and files it later under the same key. Until then `ticketNumber` is `null` and `receiptId` is empty, so show the person a plain confirmation without a number. Contacts sent with a `turnstileToken` are not held; those fail and can be sent again with a fresh token. A project needs no storage or retry of its own for this.
+
 ## Turnstile on public intake
 
 When the deployment requires Turnstile for an intake, render its widget in the Project's form and pass the response as `turnstileToken` to `createContact` or `createReport`. The platform verifies it before saving. Keep the same submission key when retrying the same input. A submission that already succeeded returns its original receipt. A new submission needs a fresh token.

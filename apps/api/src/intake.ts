@@ -27,6 +27,7 @@ import { internalFailure, validationFailure } from "./domain/failures";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { putReportEvidence } from "./evidence";
+import { holdContact } from "./held-contacts";
 import { json } from "./http";
 import { recordMailReceipt } from "./mail-receipts";
 import type { Domain } from "./project-features";
@@ -67,7 +68,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
     return this.cached;
   }
 
-  private grant(): IntakeProps | null {
+  protected grant(): IntakeProps | null {
     const parsed = intakePropsSchema.safeParse((this.ctx as { props?: unknown }).props);
     return parsed.success ? parsed.data : null;
   }
@@ -124,6 +125,20 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       return forbidden;
     }
 
+    const filed = await this.fileContact(grant, input);
+    // Only a fault on this side is worth another try. A Turnstile token cannot
+    // be checked later: it is good for one use and a few minutes.
+    if (filed.ok || filed.error.code !== "INTERNAL_ERROR" || input.turnstileToken) return filed;
+    if (!(await holdContact(this.env, grant, input))) return filed;
+    return ok({ ticketNumber: null, receiptId: "", status: "OPEN", duplicate: false });
+  }
+
+  /** @param receivedAt When a held contact arrived; now, unless given. */
+  protected async fileContact(
+    grant: IntakeProps,
+    input: ContactSubmission,
+    receivedAt?: string,
+  ): Promise<Result<ContactReceipt>> {
     try {
       const projectSlug = input.projectSlug;
       const projectId = projectSlug
@@ -177,6 +192,7 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
           bodyText: input.message,
           providerMessageId,
           sender: input.email,
+          createdAt: receivedAt,
         },
         this.actor(grant),
         protection
@@ -364,5 +380,13 @@ export class Intake extends WorkerEntrypoint<AdminCoreEnv> implements IntakeApi 
       ticketNumber: ticket?.ticket_number ?? null,
       status: ticket ? toPublicStatus(ticket.status) : "OPEN",
     };
+  }
+}
+
+/** Only for `HeldContacts`, through `ctx.exports`. A project binds `Intake`. */
+export class HeldIntake extends Intake {
+  async fileHeld(input: ContactSubmission, receivedAt: string): Promise<Result<ContactReceipt>> {
+    const grant = this.grant();
+    return grant ? await this.fileContact(grant, input, receivedAt) : forbidden;
   }
 }

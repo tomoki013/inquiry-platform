@@ -1,7 +1,7 @@
 import * as cf from "cf/config";
 import { deploymentConfig } from "../../scripts/deployment-config.mts";
 
-const { bindings, defineConfig, triggers } = cf;
+const { bindings, defineConfig, exports, triggers } = cf;
 
 // This file is the reference configuration: it is what local development and
 // the tests run against, and every value below is a placeholder. A real
@@ -20,6 +20,7 @@ const placeholder = defineConfig({
     // gateway holds neither.
     workersDev: false,
     triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
+    exports: { HeldContacts: exports.durableObject({ storage: "sqlite" }) },
     observability: {
       enabled: true,
     },
@@ -48,6 +49,11 @@ const placeholder = defineConfig({
       // `{ "my-app": "MY_APP_MODERATION" }` together with a `bindings.worker`
       // entry `MY_APP_MODERATION` for the Worker that implements the adapter.
       SIGNED_MODERATION: bindings.json({}),
+      // Holds contacts while D1 cannot take them, and files them later.
+      HELD_CONTACTS: bindings.durableObject({
+        worker: "inquiry-core",
+        exportName: "HeldContacts",
+      }),
       // Migrations live in ./migrations (`cf d1 migrations apply <id> --dir migrations`).
       DB: bindings.d1({
         name: "inquiry-platform",

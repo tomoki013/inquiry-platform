@@ -86,10 +86,12 @@ export interface ReportSubmission {
 
 export interface ContactReceipt {
   /** The operator's number. Sequential: shows how many tickets exist, so
-   * show the person `receiptId`, which can be this same number by project configuration. */
+   * show the person `receiptId`, which can be this same number by project configuration.
+   * Null while the platform holds the contact: it is accepted, and numbered later. */
   ticketNumber: string | null;
   /** Opaque reference for the person who wrote in. A reply quoting
-   * `受付ID: <receiptId>` from their address joins this conversation. */
+   * `受付ID: <receiptId>` from their address joins this conversation.
+   * Empty while the contact is held; the receipt mail follows once it is filed. */
   receiptId: string;
   status: PublicTicketStatus;
   duplicate: boolean;

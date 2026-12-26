@@ -21,6 +21,9 @@ Project → Intake.submitContact / Intake.submitReport
       ├─ notification_email : 番号 + 種別 + Project 名 + リンク
       └─ notification_hub   : contact.received / report.received（番号と HTTPS リンク）
 
+D1 が書き込めない間の問い合わせ → HeldContacts
+      └─ notification_hub   : contact.waiting（Project だけ。[Held contacts](deployment.md#held-contacts)）
+
 既存の会話へのメール返信 → Core: D1 batch (message + 配送ジョブ)
       └─ notification_hub   : mail.reply_received「返信が届きました」（番号と HTTPS リンク）
 ```
