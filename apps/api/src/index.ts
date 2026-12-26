@@ -750,6 +750,28 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     return result;
   }
 
+  /** Copies changed tickets every run, and once an hour checks that both sides agree. */
+  private async mirrorTickets(): Promise<void> {
+    const { mirror, tickets } = this.services;
+    await mirror.run();
+    if (new Date().getUTCMinutes() >= 5) return;
+    await mirror.compare(async (service_id, query) => {
+      const page = await tickets.list({ ...query, service_id });
+      if (!page.ok) throw new Error(page.error.code);
+      return {
+        total: page.value.total,
+        items: page.value.items.map((ticket) => ({
+          number: ticket.ticket_number,
+          status: ticket.status,
+          priority: ticket.priority,
+          resolution: ticket.resolution,
+          nextAction: ticket.next_action,
+          slaState: ticket.sla_state,
+        })),
+      };
+    });
+  }
+
   async scheduled(): Promise<void> {
     await this.env.DB.prepare("DELETE FROM inquiry_mcp_shares WHERE expires_at<=?")
       .bind(Date.now())
@@ -770,6 +792,14 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     await this.services.jobs
       .purge()
       .catch(() => console.log(JSON.stringify({ event: "delivery.purge_failed" })));
+    await this.mirrorTickets().catch((error) =>
+      console.log(
+        JSON.stringify({
+          event: "ticket_mirror.failed",
+          error: error instanceof Error ? error.message : "unknown",
+        }),
+      ),
+    );
     await this.services.reports.retryReceipts();
     await this.services.reply
       .retryInquiryReceipts()

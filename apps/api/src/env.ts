@@ -1,5 +1,6 @@
 import type { ModerationPlatform } from "./domain/forwarded-reports";
 import type { NotificationHub } from "./domain/notification-hub";
+import type { TicketPlatform, TicketPlatformV1 } from "./domain/ticket-mirror";
 import type { HeldContacts } from "./held-contacts";
 
 /**
@@ -72,6 +73,14 @@ export interface AdminCoreEnv {
    * wait here.
    */
   MODERATION?: ModerationPlatform;
+  /**
+   * The separate ticket platform (`Tickets` and `TicketsV1`), and which
+   * projects' tickets are copied there: service id → `{ project, name }`.
+   * Without any of these nothing is copied.
+   */
+  TICKET_PLATFORM?: TicketPlatform;
+  TICKET_PLATFORM_V1?: TicketPlatformV1;
+  TICKET_PROJECTS?: unknown;
   /**
    * Holds contacts while the database cannot take them (`held-contacts.ts`).
    * Unset means such a contact is refused, and the form has to say so.

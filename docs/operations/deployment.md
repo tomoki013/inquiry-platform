@@ -256,6 +256,24 @@ Project ごとに、新しい通報を独立した通報基盤へ渡せる。Pro
 
 有効にする前に migration `0032_moderation_platform.sql` を適用する。適用前にこの版の Worker を出すと、通報の受付が失敗する。
 
+## チケットを別のチケット基盤へ写す
+
+Project ごとに、チケットを独立したチケット基盤へ写せる。**この基盤のチケットが正のまま**で、画面・API・`ProjectOperator` の動きは変わらない。
+
+| 設定 | 値 |
+|---|---|
+| `TICKET_PROJECTS` | `{ "<service id>": { "project": "my-app", "name": "My App" } }`。書いた Project だけを写す |
+| `TICKET_PLATFORM`（`bindings.worker`、`Tickets`） | `props` は写す Project だけ、`can` は `read` / `import` / `admin` |
+| `TICKET_PLATFORM_V1`（`bindings.worker`、`TicketsV1`） | 比較に使う。`can` は `read` だけ |
+
+- 定期実行（5 分ごと）が、前回から変わったチケットを 1 回 20 件まで送る。相手が止まっていても受付には影響せず、復旧後に追いつく。送った時点の状態は `ticket_mirrors` に残る
+- 送るのは件名・状態・優先度・期限・履歴の種類・内部メモ・関連付け。メッセージ本文とメールアドレスは送らない
+- 相手に Project や種類が無ければ登録する。すでにある設定は変えない
+- 1 時間に 1 回、両方の一覧を突き合わせて `ticket_mirror.compared` をログに出す。`differing` が 0 なら、件数・番号・状態・優先度・SLA が一致している。直前の変更がまだ届いていないと一時的に出る
+- `ticket_mirrors.outcome`: `imported`＝写した、`waiting`＝次回もう一度送る、`refused`＝相手が受け付けない内容、`diverged`＝相手側で先に変更された。後の 2 つは人が確認する
+
+有効にする前に migration `0033_ticket_mirrors.sql` を適用する。やめるときは `TICKET_PROJECTS` から外す。
+
 ## Held contacts
 
 D1 が書き込めない間も、`Intake.submitContact` は問い合わせを受け付ける。Core の Durable Object `HeldContacts` が暗号化して保存し（鍵は `PII_ENCRYPTION_KEYS`）、復旧後に同じ `idempotencyKey` で登録し直す。二重の Ticket にはならない。Project 側の実装は要らない。
