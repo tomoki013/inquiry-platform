@@ -101,6 +101,7 @@ export async function migrate(): Promise<void> {
  */
 export async function reset(): Promise<void> {
   const tables = [
+    "ticket_mirrors",
     "reporter_messages",
     "forwarded_reports",
     "external_mail_delivered",

@@ -26,6 +26,7 @@ import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service"
 import { ReportService } from "./domain/report-service";
 import type { Scope } from "./domain/scope";
 import { SupportService } from "./domain/support-service";
+import { TicketMirror } from "./domain/ticket-mirror";
 import { TicketService } from "./domain/ticket-service";
 import { findInboundReplyThread } from "./domain/ticket-threading";
 import type { AdminCoreEnv } from "./env";
@@ -242,8 +243,15 @@ function buildLocalServices(
     env.HASH_PEPPER,
   );
 
+  const ticketUrl = async (appId: string, number: string) =>
+    ((await templates.mailSettings(appId)).ticketUrlTemplate ?? ticketUrlTemplate).replaceAll(
+      "{ticketNumber}",
+      encodeURIComponent(number),
+    );
+
   return {
     forwarded,
+    ticketUrl,
     branding,
     delivery,
     features,
@@ -508,5 +516,14 @@ export function buildServices(
       .all<{ id: string }>();
     for (const row of rows.results) await base.reply.sendInquiryReceipt(row.id);
   };
-  return { ...base, tickets, db, registry };
+  const mirror = new TicketMirror(
+    env.DB,
+    db,
+    base.features,
+    env.TICKET_PROJECTS,
+    env.TICKET_PLATFORM,
+    env.TICKET_PLATFORM_V1,
+    base.ticketUrl,
+  );
+  return { ...base, tickets, mirror, db, registry };
 }
