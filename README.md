@@ -28,6 +28,16 @@
 Repositoryのコードは共通化し、管理一覧は読み取り専用の集約で扱う。移行は旧データを残して段階適用する。
 [現状調査・設計](docs/architecture/storage-redesign.md)と[移行・新Project追加手順](docs/operations/project-storage.md)を参照。
 
+### 別の基盤に任せられること
+
+次の 3 つは、Project ごとに別の Worker へ任せられる。設定しなければ、この基盤だけで動く。
+
+| 任せること | この基盤に残ること | 手順 |
+|---|---|---|
+| チケットの番号・状態・担当・SLA・履歴 | 受付、本文、アドレス、返信、添付、テンプレート、署名 | [チケット基盤への切り替え](docs/operations/tickets.md#チケット基盤への切り替え) |
+| 通報の証拠・審査・判定 | 通報の受付口、通報者のアドレスとメール | [通報基盤への引き渡し](docs/operations/tickets.md#通報基盤への引き渡し) |
+| 運営者への通知の配送 | 相手に送るメール | [通知](docs/operations/notifications.md) |
+
 ## 使い方
 
 ```bash
