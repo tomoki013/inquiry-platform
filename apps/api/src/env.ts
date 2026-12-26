@@ -2,6 +2,7 @@ import type { ModerationPlatform } from "./domain/forwarded-reports";
 import type { NotificationHub } from "./domain/notification-hub";
 import type { TicketPlatform, TicketPlatformV1 } from "./domain/ticket-mirror";
 import type { HeldContacts } from "./held-contacts";
+import type { TicketDesk, TicketIntake } from "./vendor/ticket-sdk";
 
 /**
  * Everything the platform API Worker is given.
@@ -76,9 +77,12 @@ export interface AdminCoreEnv {
   /**
    * The separate ticket platform (`Tickets` and `TicketsV1`), and which
    * projects' tickets are copied there: service id → `{ project, name }`.
-   * Without any of these nothing is copied.
+   * Without any of these nothing is copied. With `switched: true` the
+   * project's inquiries are worked on there (`domain/ticket-handoff.ts`), and
+   * the binding also needs `intake` and `operate`. Its `caller` is
+   * `inquiry-platform`.
    */
-  TICKET_PLATFORM?: TicketPlatform;
+  TICKET_PLATFORM?: TicketPlatform & TicketIntake & TicketDesk;
   TICKET_PLATFORM_V1?: TicketPlatformV1;
   TICKET_PROJECTS?: unknown;
   /**

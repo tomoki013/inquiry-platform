@@ -1523,69 +1523,114 @@ describe("external mail import review", () => {
       error: { code: "CONFLICT", fields: { threading: "review" } },
     });
   });
-  it("expires closed external content and leaves an existing inquiry intact", async () => {
-    const { project, imports, registry, env } = await setup();
-    const created = await imports.manual(
-      project,
-      {
-        idempotencyKey: crypto.randomUUID(),
-        from: "sales@partner.example.com",
-        subject: "Retained external subject",
-        bodyText: "Retained external content",
-      },
-      Scope.all,
-      reviewer,
-    );
-    if (!created.ok) throw new Error(created.error.code);
-    const accepted = await imports.approve(
-      project,
-      created.value.id,
-      {
-        candidate: 0,
-        replyTo: "sales@partner.example.com",
-        subject: "Retained external subject",
-      },
-      Scope.all,
-      reviewer,
-    );
-    if (!accepted.ok || !accepted.value.threadId) throw new Error("approval failed");
-    const old = "2020-01-01T00:00:00.000Z";
-    const supportDb = await registry.forProject(project);
-    const support = new SupportRepository(supportDb);
-    const other = crypto.randomUUID();
-    await supportDb.batch([
-      support.insertThreadStatement({
-        id: other,
-        appId: project,
-        source: "web_form",
-        at: old,
+  it.each([
+    ["here", false],
+    ["on the ticket platform", true],
+  ])(
+    "expires external content closed %s and leaves an existing inquiry intact",
+    async (_, held) => {
+      const { project, imports, registry, env } = await setup();
+      const created = await imports.manual(
+        project,
+        {
+          idempotencyKey: crypto.randomUUID(),
+          from: "sales@partner.example.com",
+          subject: "Retained external subject",
+          bodyText: "Retained external content",
+        },
+        Scope.all,
+        reviewer,
+      );
+      if (!created.ok) throw new Error(created.error.code);
+      const accepted = await imports.approve(
+        project,
+        created.value.id,
+        {
+          candidate: 0,
+          replyTo: "sales@partner.example.com",
+          subject: "Retained external subject",
+        },
+        Scope.all,
+        reviewer,
+      );
+      if (!accepted.ok || !accepted.value.threadId) throw new Error("approval failed");
+      const old = "2020-01-01T00:00:00.000Z";
+      const supportDb = await registry.forProject(project);
+      const support = new SupportRepository(supportDb);
+      const other = crypto.randomUUID();
+      await supportDb.batch([
+        support.insertThreadStatement({
+          id: other,
+          appId: project,
+          source: "web_form",
+          at: old,
+          subject: "Preserve legacy inquiry",
+          requesterEmail: "existing@example.com",
+        }),
+        support.insertMessageStatement({
+          id: crypto.randomUUID(),
+          threadId: other,
+          direction: "inbound",
+          at: old,
+          bodyText: "Original inquiry body",
+        }),
+        supportDb
+          .prepare(
+            "UPDATE tickets SET status='CLOSED',resolution='RESOLVED',closed_at=?,resolved_at=? WHERE id IN (?,?)",
+          )
+          .bind(old, old, other, accepted.value.threadId),
+      ]);
+      const thread = accepted.value.threadId;
+      const finished: { phase: string; closedAt: string | null } = {
+        phase: "active",
+        closedAt: null,
+      };
+      const get = vi.fn(async () => ({
+        ok: true,
+        value: { ...finished, resolvedAt: finished.closedAt, mergedInto: null },
+      }));
+      const expire = () =>
+        expireExternalMailBodies(
+          {
+            ...env,
+            EXTERNAL_MAIL_RETENTION_DAYS: { [project]: 365 },
+            TICKET_PLATFORM: { get } as never,
+          },
+          registry,
+          held ? new Map([[project, "orbit"]]) : undefined,
+        );
+      const link = () =>
+        db
+          .prepare("SELECT erased FROM ticket_links WHERE ticket_id=?")
+          .bind(thread)
+          .first("erased");
+      if (held) {
+        // What the ticket says here is not what counts: somebody reopened it there.
+        await supportDb.batch([
+          supportDb
+            .prepare(
+              "INSERT INTO ticket_links(ticket_id,project_id,number,linked_at) VALUES(?,?,'TK-1000001',?)",
+            )
+            .bind(thread, project, old),
+          supportDb.prepare("UPDATE ticket_messages SET created_at=?").bind(old),
+        ]);
+        await expire();
+        expect(get).toHaveBeenCalledWith({ ref: "TK-1000001" });
+        expect(await support.detail(thread)).toMatchObject({
+          subject: "Retained external subject",
+        });
+        Object.assign(finished, { phase: "done", closedAt: old });
+      }
+      await expire();
+      expect(await link()).toBe(held ? 1 : null);
+      expect(await support.detail(accepted.value.threadId)).toMatchObject({
+        subject: "（保存期間終了）",
+        messages: [{ bodyText: "（保存期間終了）" }],
+      });
+      expect(await support.detail(other)).toMatchObject({
         subject: "Preserve legacy inquiry",
-        requesterEmail: "existing@example.com",
-      }),
-      support.insertMessageStatement({
-        id: crypto.randomUUID(),
-        threadId: other,
-        direction: "inbound",
-        at: old,
-        bodyText: "Original inquiry body",
-      }),
-      supportDb
-        .prepare(
-          "UPDATE tickets SET status='CLOSED',resolution='RESOLVED',closed_at=?,resolved_at=? WHERE id IN (?,?)",
-        )
-        .bind(old, old, other, accepted.value.threadId),
-    ]);
-    await expireExternalMailBodies(
-      { ...env, EXTERNAL_MAIL_RETENTION_DAYS: { [project]: 365 } },
-      registry,
-    );
-    expect(await support.detail(accepted.value.threadId)).toMatchObject({
-      subject: "（保存期間終了）",
-      messages: [{ bodyText: "（保存期間終了）" }],
-    });
-    expect(await support.detail(other)).toMatchObject({
-      subject: "Preserve legacy inquiry",
-      messages: [{ bodyText: "Original inquiry body" }],
-    });
-  });
+        messages: [{ bodyText: "Original inquiry body" }],
+      });
+    },
+  );
 });

@@ -26,6 +26,8 @@ import { INQUIRY_RECEIPT_RETRY_SQL, ReplyService } from "./domain/reply-service"
 import { ReportService } from "./domain/report-service";
 import type { Scope } from "./domain/scope";
 import { SupportService } from "./domain/support-service";
+import { TicketDesk } from "./domain/ticket-desk";
+import { TicketHandoff } from "./domain/ticket-handoff";
 import { TicketMirror } from "./domain/ticket-mirror";
 import { TicketService } from "./domain/ticket-service";
 import { findInboundReplyThread } from "./domain/ticket-threading";
@@ -55,6 +57,8 @@ function buildLocalServices(
     parsed: ParsedInboundEmail,
     envelopeTo: string,
   ) => Promise<DirectOperatorMailResult | undefined>,
+  handoff?: TicketHandoff,
+  desk?: () => TicketDesk,
 ) {
   const branding = parseBranding(env.BRANDING);
   const features = projectFeatures(env.PROJECT_FEATURES);
@@ -85,6 +89,7 @@ function buildLocalServices(
       notifyEmail: env.NOTIFICATION_EMAIL,
       from: `${env.SUPPORT_FROM_NAME} <${env.NOREPLY_EMAIL}>`,
       ticketUrlTemplate,
+      ticketNumber: async (appId, ticketId) => handoff?.number(appId, ticketId),
       resolve: async (appId) => {
         const settings = await templates.mailSettings(appId);
         return {
@@ -124,7 +129,15 @@ function buildLocalServices(
     if (!config.enabled) return;
     if (row.kind === "notification_hub") {
       if (!env.NOTIFICATION_HUB) throw new DeliveryError("HUB_BINDING_UNAVAILABLE");
-      await publishTicketNotice(env.NOTIFICATION_HUB, payload);
+      // The number it had when this was queued is not one anybody else knows.
+      const number =
+        payload.category === "inquiry" && payload.event !== "test"
+          ? await handoff?.number(row.service_id, payload.ticketId)
+          : undefined;
+      await publishTicketNotice(
+        env.NOTIFICATION_HUB,
+        number === undefined ? payload : { ...payload, ticketNumber: number },
+      );
       return;
     }
     // Push and Discord jobs from before the hub took them over finish as no-ops.
@@ -164,11 +177,21 @@ function buildLocalServices(
           : undefined,
     };
   };
+  /** Tells the ticket platform what was just stored for one of its projects. */
+  const tell = (appId: string | undefined | null) => {
+    if (handoff && appId) schedule(handoff.flush(appId));
+  };
   const notify = Object.assign(
-    (ref: TicketCreatedRef) => schedule(jobs.enqueueNotification(withChannels(ref))),
+    (ref: TicketCreatedRef) => {
+      tell(ref.appId);
+      schedule(jobs.enqueueNotification(withChannels(ref)));
+    },
     {
       statements: (ref: TicketCreatedRef) => jobs.notificationStatements(withChannels(ref)),
-      reply: (ref: ReplyReceivedRef) => schedule(jobs.enqueueReply(withHub(ref))),
+      reply: (ref: ReplyReceivedRef) => {
+        tell(ref.appId);
+        schedule(jobs.enqueueReply(withHub(ref)));
+      },
       replyStatements: (ref: ReplyReceivedRef) => jobs.replyStatements(withHub(ref)),
     },
   );
@@ -233,6 +256,17 @@ function buildLocalServices(
     resolve: async (appId) => templates.mailSettings(appId),
     delivery,
     features,
+    ...(handoff && desk
+      ? {
+          tickets: {
+            forReply: (threadId) => desk().forReply(threadId),
+            number: async (appId, threadId) =>
+              appId ? handoff.number(appId, threadId) : undefined,
+            change: (input, actor) => desk().change(input, actor),
+            sent: tell,
+          },
+        }
+      : {}),
   });
   forwarded = new ForwardedReports(
     env.DB,
@@ -310,12 +344,21 @@ export function buildServices(
     const imports = new ExternalMailImports({ ...bindings, DB: env.DB }, registry);
     return imports.ingestDirectOperatorCopy(projectSlug, bytes, parsed, envelopeTo);
   };
+  let desk: TicketDesk;
+  const handoff = new TicketHandoff(
+    registry,
+    env.TICKET_PROJECTS,
+    env.TICKET_PLATFORM,
+    (service, ref) => base.ticketUrl(service, ref),
+  );
   const base = buildLocalServices(
     { ...env, DB: db },
     schedule,
     registry,
     reviewMail,
     directOperatorMail,
+    handoff,
+    () => desk,
   );
   const tickets = new TicketService(db, base.moderation, base.features);
   const missing = () => fail("NOT_FOUND", "対象が見つかりません。");
@@ -329,7 +372,16 @@ export function buildServices(
   const slug: Selector = async (input) => registry.forSlug(fieldValue(input, "appSlug"));
   const project: Selector = async (input) =>
     registry.forProject(String(fieldValue(input, "service_id") ?? ""));
-  const local = (database: D1Database) => buildLocalServices({ ...env, DB: database }, schedule);
+  const local = (database: D1Database) =>
+    buildLocalServices(
+      { ...env, DB: database },
+      schedule,
+      undefined,
+      undefined,
+      undefined,
+      handoff,
+      () => desk,
+    );
   const inbound: Selector = async (raw) => {
     const input = raw as {
       appSlug?: string;
@@ -529,6 +581,8 @@ export function buildServices(
     env.TICKET_PLATFORM,
     env.TICKET_PLATFORM_V1,
     base.ticketUrl,
+    async () => new Set((await handoff.switched()).keys()),
   );
-  return { ...base, tickets, mirror, db, registry };
+  desk = new TicketDesk(registry, db, tickets, handoff, base.features, env.TICKET_PLATFORM, scope);
+  return { ...base, tickets: desk, mirror, handoff, db, registry };
 }

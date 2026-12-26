@@ -69,6 +69,10 @@ const SELECT = `SELECT t.*,s.name AS service_name,CASE WHEN t.type='REPORT' OR t
  (SELECT COALESCE(st.mail_subject, CASE WHEN st.source='email' THEN st.subject END) FROM support_threads st WHERE st.id=COALESCE((SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' AND source_id=t.id),(SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' LIMIT 1))) AS mail_subject
  FROM tickets t JOIN services s ON s.id=t.service_id`;
 
+/** Leaves out what a handed-over service's tickets are elsewhere for (`ticket-desk.ts`). */
+const KEPT =
+  "(type='REPORT' OR COALESCE(category_id,'')='external-outbound' OR service_id NOT IN (SELECT value FROM json_each(?)))";
+
 function domainCondition(domain: TicketListInput["domain"]): string | undefined {
   return domain === "report"
     ? "type='REPORT'"
@@ -138,6 +142,8 @@ export class TicketService {
     raw: unknown,
     scope: Scope = Scope.all,
     external?: { actorId: string; origin?: string; unread?: string },
+    /** Services whose inquiries the ticket platform lists instead. */
+    handedOver: string[] = [],
   ): Promise<Result<TicketPage>> {
     const parsed = ticketListSchema.safeParse(raw ?? {});
     if (!parsed.success) return validationFailure(parsed.error);
@@ -150,6 +156,10 @@ export class TicketService {
     // Outbound external correspondence is managed in its own inbox and does
     // not affect ordinary inquiry queues or their counts.
     if (!external) where.push("COALESCE(category_id,'')<>'external-outbound'");
+    if (handedOver.length > 0) {
+      where.push(KEPT);
+      values.push(JSON.stringify(handedOver));
+    }
     const scoped = scope.where("service_id");
     if (scoped) {
       where.push(scoped.sql);
@@ -814,13 +824,17 @@ export class TicketService {
   async dashboard(
     scope: Scope = Scope.all,
     selectedDomain?: TicketListInput["domain"],
+    handedOver: string[] = [],
   ): Promise<Result<TicketDashboard>> {
     try {
       const scoped = scope.where("service_id");
       const domain = domainCondition(selectedDomain);
       const at = nowIso(),
-        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED') AND COALESCE(category_id,'')<>'external-outbound'${domain ? ` AND ${domain}` : ""}${scoped ? ` AND ${scoped.sql}` : ""}`,
-        only = scoped?.values ?? [];
+        sql = `FROM (${SELECT}) q WHERE merged_into IS NULL AND status NOT IN ('RESOLVED','CLOSED') AND COALESCE(category_id,'')<>'external-outbound'${domain ? ` AND ${domain}` : ""}${scoped ? ` AND ${scoped.sql}` : ""}${handedOver.length > 0 ? ` AND ${KEPT}` : ""}`,
+        only = [
+          ...(scoped?.values ?? []),
+          ...(handedOver.length > 0 ? [JSON.stringify(handedOver)] : []),
+        ];
       const counts = await this.db
         .prepare(
           `SELECT COUNT(*) AS open,SUM(acknowledged_at IS NULL) AS unacknowledged,SUM(priority IN ('P1','P2')) AS urgent,SUM(sla_state<>'OK') AS slaRisk,SUM(next_action_at<?) AS overdue,SUM(status='WAITING_CUSTOMER') AS waitingCustomer ${sql}`,

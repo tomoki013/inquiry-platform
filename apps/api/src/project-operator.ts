@@ -119,7 +119,6 @@ const templateChangeSchema = z
   .strict();
 const listTemplatesSchema = z.object({ includeInactive: z.boolean().optional() }).strict();
 const signatureSchema = z.string().max(2000);
-const TICKET_NUMBER = /^TK-\d{1,12}$/;
 const CLOSING: readonly string[] = ["RESOLVED", "CLOSED"];
 /** A console's outcome, as the report records it. The ticket shows it back
  * through the report projection: CONTENT_REMOVED, NO_ACTION_REQUIRED or OTHER. */
@@ -200,14 +199,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
   /** A ticket of this project, by id or number, or `null` for anything else. */
   private async ticket(app: AppRow, ref: string): Promise<Ticket | null> {
     if (typeof ref !== "string" || ref.length === 0 || ref.length > 200) return null;
-    let row = await this.tickets.row(ref);
-    if (!row && TICKET_NUMBER.test(ref)) {
-      const found = await this.services.db
-        .prepare("SELECT id FROM tickets WHERE ticket_number = ?")
-        .bind(ref)
-        .first<{ id: string }>();
-      row = found ? await this.tickets.row(found.id) : null;
-    }
+    const row = await this.tickets.row(ref);
     return row && row.service_id === app.id ? row : null;
   }
 
@@ -219,7 +211,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
 
   private async view(detail: TicketDetail): Promise<OperatorTicketDetail> {
     const grant = this.grant();
-    const assignees = grant ? await this.assignees(grant, [detail.ticket.id]) : new Map();
+    const assignees = grant ? await this.assignees(grant, [detail.ticket]) : new Map();
     const result = toDetail(
       detail,
       await this.receiptId(detail.ticket),
@@ -248,9 +240,15 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
   /** Per ticket, the console operator who last moved it to ACKNOWLEDGED. */
   private async assignees(
     grant: ProjectOperatorProps,
-    ids: string[],
+    tickets: Ticket[],
   ): Promise<Map<string, string>> {
     const found = new Map<string, string>();
+    const ids: string[] = [];
+    for (const { id, acknowledged_by } of tickets) {
+      const who = ownOperator(grant, acknowledged_by);
+      if (acknowledged_by === undefined) ids.push(id);
+      else if (who) found.set(id, who);
+    }
     if (ids.length === 0) return found;
     const { results } = await this.services.db
       .prepare(
@@ -309,10 +307,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
         ...(status === "open" ? { queue: "OPEN" } : status ? { status } : {}),
       });
       if (!page.ok) return page;
-      const assignees = await this.assignees(
-        scoped.grant,
-        page.value.items.map((ticket) => ticket.id),
-      );
+      const assignees = await this.assignees(scoped.grant, page.value.items);
       return {
         ok: true,
         value: {
@@ -844,6 +839,7 @@ function toSummary(ticket: Ticket, assignee: string | null): OperatorTicketSumma
     assignee,
     createdAt: ticket.created_at,
     updatedAt: ticket.updated_at,
+    ...(ticket.url ? { url: ticket.url } : {}),
   };
 }
 

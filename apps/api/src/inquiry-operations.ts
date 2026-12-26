@@ -1,5 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
+import { TicketHandoff } from "./domain/ticket-handoff";
 import type { AdminCoreEnv } from "./env";
 import { privateCipher } from "./privacy/crypto";
 import { ProjectRegistry } from "./storage/database";
@@ -11,6 +12,23 @@ export class InquiryOperations extends WorkerEntrypoint<AdminCoreEnv> {
   async countUntriagedInquiries(): Promise<number> {
     const { project } = propsSchema.parse(this.ctx.props);
     const registry = new ProjectRegistry(this.env.DB, privateCipher(this.env));
+    const handoff = new TicketHandoff(registry, this.env.TICKET_PROJECTS, this.env.TICKET_PLATFORM);
+    const service = await registry.raw
+      .prepare("SELECT id FROM services WHERE slug=?")
+      .bind(project)
+      .first<string>("id");
+    const there = service && (await handoff.switched()).get(service);
+    if (there) {
+      const page = await this.env.TICKET_PLATFORM?.list({
+        project: there,
+        kinds: ["inquiry"],
+        states: ["new", "triage"],
+        channels: ["web_form", "email"],
+        limit: 1,
+      });
+      if (!page?.ok) throw new Error("TicketPlatformUnavailable");
+      return page.value.total;
+    }
     const db = await registry.forSlug(project);
     const row = await db
       .prepare(

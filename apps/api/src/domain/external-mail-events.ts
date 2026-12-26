@@ -36,7 +36,12 @@ export function mailEvent(
     .bind(`${project}:${kind}:${id}`, project, kind, threadId ?? null, nowIso());
 }
 
-export async function dispatchExternalMailEvents(env: AdminCoreEnv, registry: ProjectRegistry) {
+export async function dispatchExternalMailEvents(
+  env: AdminCoreEnv,
+  registry: ProjectRegistry,
+  /** As `TicketHandoff.number`: `undefined` for a ticket of ours. */
+  numberOf?: (projectId: string, ticketId: string) => Promise<string | null | undefined>,
+) {
   if (env.EXTERNAL_MAIL_OPERATORS === undefined) return;
   const hub = env.NOTIFICATION_HUB;
   await env.DB.prepare("DELETE FROM external_mail_events WHERE created_at<?")
@@ -57,12 +62,16 @@ export async function dispatchExternalMailEvents(env: AdminCoreEnv, registry: Pr
   }>();
   for (const event of events.results) {
     const db = await registry.forProject(event.project_id);
-    const ticket = event.ticket_id
-      ? await db
-          .prepare("SELECT ticket_number FROM tickets WHERE id=?")
-          .bind(event.ticket_id)
-          .first<string>("ticket_number")
-      : null;
+    const held = event.ticket_id ? await numberOf?.(event.project_id, event.ticket_id) : undefined;
+    const ticket =
+      held !== undefined
+        ? held
+        : event.ticket_id
+          ? await db
+              .prepare("SELECT ticket_number FROM tickets WHERE id=?")
+              .bind(event.ticket_id)
+              .first<string>("ticket_number")
+          : null;
     const settings = await env.DB.prepare(
       "SELECT ticket_url_template FROM app_mail_settings WHERE app_id=?",
     )
@@ -70,8 +79,8 @@ export async function dispatchExternalMailEvents(env: AdminCoreEnv, registry: Pr
       .first<{ ticket_url_template: string | null }>();
     const template = settings?.ticket_url_template ?? env.OPERATOR_TICKET_URL_TEMPLATE;
     const rawLink =
-      ticket && template?.includes("{ticketNumber}")
-        ? template.replaceAll("{ticketNumber}", encodeURIComponent(ticket))
+      (ticket || held === null) && template?.includes("{ticketNumber}")
+        ? template.replaceAll("{ticketNumber}", encodeURIComponent(ticket ?? event.ticket_id ?? ""))
         : env.EXTERNAL_MAIL_REVIEW_URLS?.[event.project_id];
     const link = rawLink ? URL.parse(rawLink) : null;
     const url =

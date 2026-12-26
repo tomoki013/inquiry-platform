@@ -8,7 +8,11 @@ const ticketNotice = z.strictObject({
   /** Absent on jobs queued before the notice named its project. */
   projectName: z.string().optional(),
   category: z.enum(["inquiry", "report"]),
-  ticketNumber: z.string().regex(/^[a-zA-Z0-9-]{1,40}$/),
+  /** Null while the ticket platform has not given one yet. */
+  ticketNumber: z
+    .string()
+    .regex(/^[a-zA-Z0-9-]{1,40}$/)
+    .nullable(),
   ticketUrlTemplate: z.string(),
   /** The person wrote by mail. Absent or 0: through a form. */
   byMail: z.union([z.literal(0), z.literal(1)]).optional(),
@@ -140,7 +144,7 @@ export async function publishTicketNotice(hub: NotificationHub, payload: unknown
     parsed.data;
   const projectName = parsed.data.projectName?.trim() || project;
   if (event === "reply" && !messageId) throw new DeliveryError("HUB_INVALID_NOTICE");
-  const link = URL.parse(ticketUrl(ticketUrlTemplate, ticketNumber));
+  const link = URL.parse(ticketUrl(ticketUrlTemplate, ticketNumber ?? ticketId));
   const url =
     link?.protocol === "https:" && !link.username && !link.password && link.href.length <= 1000
       ? link.href

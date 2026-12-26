@@ -38,11 +38,26 @@ interface Compared {
   slaState: string;
 }
 
-/** Service id → the ticket platform's project. Only listed projects are copied. */
+/**
+ * Service id → the ticket platform's project. Only listed projects are copied.
+ * With `switched`, people work on the project's inquiries over there
+ * (`ticket-handoff.ts`); its reports are still copied.
+ */
 const projectsSchema = z.record(
   z.string(),
-  z.object({ project: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), name: z.string().min(1) }),
+  z.object({
+    project: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    name: z.string().min(1),
+    switched: z.boolean().optional(),
+  }),
 );
+export type TicketProjects = z.infer<typeof projectsSchema>;
+export const ticketProjects = (raw: unknown): TicketProjects =>
+  raw === undefined ? {} : projectsSchema.parse(raw);
+
+/** What has to be the same for a copy of ticket `t` to be up to date. */
+export const FINGERPRINT =
+  "t.revision||':'||t.updated_at||':'||(SELECT COUNT(*) FROM ticket_events e WHERE e.ticket_id=t.id)||':'||(SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id AND m.visibility='INTERNAL')||':'||(SELECT COUNT(*) FROM ticket_relations r WHERE r.source_ticket_id=t.id)";
 
 /** Each ticket is one call to the other platform, and a run may make only so many. */
 const PER_RUN = 8;
@@ -54,6 +69,7 @@ const FULL_PAGE = 100;
 const profile = (
   used: { sla: boolean; assignment: boolean; classification: boolean; relations: boolean },
   own: "reopenOnReply" | "sourceDecides",
+  live: boolean,
 ) => ({
   workflow: "standard",
   features: [
@@ -61,13 +77,13 @@ const profile = (
     "notes",
     "nextAction",
     // Read-only over there, until people work on them there.
-    "copied",
+    ...(live ? [] : ["copied"]),
     own,
     ...(["sla", "assignment", "classification", "relations"] as const).filter((name) => used[name]),
   ],
 });
 
-const iso = (value: unknown) => {
+export const iso = (value: unknown) => {
   if (typeof value !== "string" || !value) return null;
   // SQLite's own clock writes "2026-01-01 00:00:00", in UTC.
   return new Date(
@@ -83,8 +99,10 @@ type Row = Record<string, unknown> & { id: string; service_id: string; fingerpri
 const log = (event: string, data: object) =>
   console.log(JSON.stringify({ event: `ticket_mirror.${event}`, ...data }));
 
+const none: ReadonlySet<string> = new Set();
+
 export class TicketMirror {
-  private readonly projects: z.infer<typeof projectsSchema>;
+  private readonly projects: TicketProjects;
 
   constructor(
     /** Written: `ticket_mirrors` only. */
@@ -96,8 +114,10 @@ export class TicketMirror {
     private readonly platform?: TicketPlatform,
     private readonly v1?: TicketPlatformV1,
     private readonly url?: (serviceId: string, number: string) => Promise<string | null>,
+    /** Services whose inquiries are no longer copied, because they live there. */
+    private readonly switched: () => Promise<ReadonlySet<string>> = async () => none,
   ) {
-    this.projects = projects === undefined ? {} : projectsSchema.parse(projects);
+    this.projects = ticketProjects(projects);
   }
 
   get enabled() {
@@ -125,24 +145,29 @@ export class TicketMirror {
 
   /** Tickets that are not over there as they are here. */
   private async changed(): Promise<Row[]> {
+    const switched = [...(await this.switched())];
     const { results } = await this.db
       .prepare(
         `SELECT * FROM (SELECT t.*,
           (SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='report' LIMIT 1) AS report_id,
           COALESCE((SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' AND source_id=t.id),(SELECT source_id FROM ticket_sources WHERE ticket_id=t.id AND source_type='support' LIMIT 1)) AS thread_id,
           (SELECT st.source FROM ticket_sources ts JOIN support_threads st ON st.id=ts.source_id WHERE ts.ticket_id=t.id AND ts.source_type='support' LIMIT 1) AS thread_source,
-          t.revision||':'||t.updated_at||':'||(SELECT COUNT(*) FROM ticket_events e WHERE e.ticket_id=t.id)||':'||(SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id AND m.visibility='INTERNAL')||':'||(SELECT COUNT(*) FROM ticket_relations r WHERE r.source_ticket_id=t.id) AS fingerprint
-         FROM tickets t WHERE t.service_id IN (SELECT value FROM json_each(?)) AND COALESCE(t.category_id,'')<>'external-outbound') q
+          ${FINGERPRINT} AS fingerprint
+         FROM tickets t WHERE t.service_id IN (SELECT value FROM json_each(?)) AND COALESCE(t.category_id,'')<>'external-outbound'
+          AND (t.type='REPORT' OR t.service_id NOT IN (SELECT value FROM json_each(?)))) q
          WHERE NOT EXISTS(SELECT 1 FROM ticket_mirrors x WHERE x.ticket_id=q.id AND (x.outcome='diverged' OR (x.outcome<>'waiting' AND x.fingerprint=q.fingerprint)))
          ORDER BY (SELECT sent_at FROM ticket_mirrors x WHERE x.ticket_id=q.id), created_at, id LIMIT ${PER_RUN}`,
       )
-      .bind(JSON.stringify(Object.keys(this.projects)))
+      .bind(JSON.stringify(Object.keys(this.projects)), JSON.stringify(switched))
       .all<Row>();
     return results;
   }
 
-  /** Adds what this platform's tickets need, and leaves the rest of the project alone. */
-  private async register(serviceId: string): Promise<void> {
+  /**
+   * Adds what this platform's tickets need, and leaves the rest of the project alone.
+   * `live`: people work on the inquiries over there from now on.
+   */
+  async register(serviceId: string, live = false): Promise<void> {
     const target = this.projects[serviceId];
     if (!target || !this.platform) return;
     const found = await this.platform.describe({ project: target.project });
@@ -150,13 +175,21 @@ export class TicketMirror {
     const profiles = found.ok ? found.value.profiles : {};
     const inquiry = this.features(serviceId, "inquiry");
     const report = this.features(serviceId, "report");
-    const wanted = {
+    const wanted: TicketProject["profiles"] = {
       ...(inquiry.enabled && !profiles.inquiry
-        ? { inquiry: profile(inquiry, "reopenOnReply") }
+        ? { inquiry: profile(inquiry, "reopenOnReply", live) }
+        : {}),
+      ...(live && profiles.inquiry?.features.includes("copied")
+        ? {
+            inquiry: {
+              ...profiles.inquiry,
+              features: profiles.inquiry.features.filter((name) => name !== "copied"),
+            },
+          }
         : {}),
       // Reports have no response goals here, whatever the setting says.
       ...(report.enabled && !profiles.report
-        ? { report: profile({ ...report, sla: false }, "sourceDecides") }
+        ? { report: profile({ ...report, sla: false }, "sourceDecides", false) }
         : {}),
     };
     if (found.ok && Object.keys(wanted).length === 0) return;
@@ -295,10 +328,14 @@ export class TicketMirror {
     here: (serviceId: string, query: object) => Promise<{ items: Compared[]; total: number }>,
   ): Promise<void> {
     if (!this.enabled || !this.v1) return;
+    const switched = await this.switched();
     for (const [serviceId, { project }] of Object.entries(this.projects)) {
       const differing: string[] = [];
       let total = 0;
-      for (const sources of [["email", "web_form", "internal"], ["report"]]) {
+      for (const sources of [
+        ...(switched.has(serviceId) ? [] : [["email", "web_form", "internal"]]),
+        ["report"],
+      ]) {
         const all = async (
           list: (query: object) => Promise<{ items: Compared[]; total: number }>,
         ) => {
