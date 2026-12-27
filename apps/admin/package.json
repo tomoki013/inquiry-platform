@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@inquiry-platform/core": "workspace:*",
-    "hono": "^4.13.13"
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
