@@ -35,7 +35,6 @@ import {
   supportReplySubjectSchema,
   ticketDomainSchema,
 } from "@inquiry-platform/core";
-import { readInboundBytes } from "@inquiry-platform/mail-parser/journal";
 import { dispositionFor, FileStore } from "./db/files";
 import { ReportRepository } from "./db/reports";
 import { SupportRepository } from "./db/support";
@@ -69,7 +68,7 @@ import { namespacedSupportKey } from "./storage/files";
  *
  * Not on the internet. `workers_dev` is off and there is no route, so the only
  * ways to reach this Worker are the Service Bindings declared by the API gateway,
- * console, the mail Worker and the projects' own public APIs. That is what lets the D1 and R2 bindings
+ * console, the mail Worker (`MailIngress`, no reads) and the projects' own public APIs. That is what lets the D1 and R2 bindings
  * live here and nowhere else: a bug in an internet-facing route handler cannot
  * reach a database it was never given.
  *
@@ -276,7 +275,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
 
   // ---- Reports ----------------------------------------------------------
 
-  // Intake, for mail-ingress and the projects' public APIs; never a scoped console.
+  // Intake, for the projects' public APIs; never a scoped console.
   createReport(input: unknown, actor: ActorRef): Promise<Result<CreateReportResult>> {
     return this.unscoped(() => this.services.reports.create(input, actor));
   }
@@ -748,32 +747,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const forwarded = /^\/internal\/mail-ingress\/import\/([a-z0-9-]{1,64})$/.exec(
-      url.pathname,
-    )?.[1];
-    if (forwarded && request.method === "PUT") {
-      if ((await this.scope()).limited) return json({ error: "NOT_FOUND" }, 404);
-      const operator = request.headers.get("X-Mail-Operator");
-      const decision = request.headers.get("X-Mail-Authentication");
-      if (!request.body || !operator || !["authenticated", "quarantine"].includes(decision ?? ""))
-        return json({ error: "VALIDATION_ERROR" }, 400);
-      try {
-        const bytes = await readInboundBytes(request.body);
-        const result = await new ExternalMailImports(this.env, this.services.registry).receive(
-          forwarded,
-          bytes,
-          operator,
-          decision === "quarantine",
-        );
-        return result.ok
-          ? json(result.value, 202)
-          : json({ error: result.error.code }, statusForErrorCode[result.error.code]);
-      } catch (error) {
-        return error instanceof RangeError
-          ? json({ error: "TOO_LARGE" }, 413)
-          : json({ error: "MAIL_QUEUE_UNAVAILABLE" }, 503);
-      }
-    }
     if (url.pathname === "/internal/privacy/backfill" && request.method === "POST") {
       if ((await this.scope()).limited) return json({ error: "FORBIDDEN" }, 403);
       const input = (await request.json()) as { project?: unknown };
@@ -800,7 +773,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     const reports = new ReportRepository(ownerDb ?? this.services.db);
     const support = new SupportRepository(ownerDb ?? this.services.db);
 
-    // Uploads come from intake and mail-ingress; a scoped console only reads.
+    // Uploads come from intake; a scoped console only reads.
     if (request.method !== "GET" && (await this.scope()).limited) {
       return json({ error: "NOT_FOUND" }, 404);
     }
@@ -838,16 +811,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
         attachment.content_type,
         attachment.original_filename,
       );
-    }
-
-    if (url.pathname === "/internal/mail-ingress/raw" && request.method === "PUT") {
-      try {
-        const response = await this.services.inbound.store(request);
-        if (response.ok) this.ctx.waitUntil(this.services.jobs.drain());
-        return response;
-      } catch {
-        return json({ error: "MAIL_QUEUE_UNAVAILABLE" }, 503);
-      }
     }
 
     const supportUpload = /^\/internal\/support\/messages\/([^/]+)\/attachments$/.exec(
@@ -949,6 +912,7 @@ export { HeldContacts } from "./held-contacts";
 export { InquiryOperations } from "./inquiry-operations";
 export { InquiryShares } from "./inquiry-shares";
 export { HeldIntake, Intake } from "./intake";
+export { MailIngress } from "./mail-ingress";
 export { ProjectOperator } from "./project-operator";
 export { ReporterMail } from "./reporter-mail";
 export { AdminCore, sha256Hex };

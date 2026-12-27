@@ -1,4 +1,3 @@
-import type { AdminCoreStub } from "@inquiry-platform/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type MailIngressEnv } from "./index";
 
@@ -77,7 +76,7 @@ function makeEnv(overrides: Partial<MailIngressEnv> = {}) {
   });
   const fetchStub = vi.fn().mockResolvedValue(new Response(null, { status: 201 }));
   const env: MailIngressEnv = {
-    ADMIN_CORE: { ingestInboundEmail: ingest, fetch: fetchStub } as unknown as AdminCoreStub,
+    MAIL_CORE: { fetch: fetchStub },
     PRIVATE_FILES: bucket,
     SUPPORT_EMAIL: "support@example.com",
     MAX_STORED_BYTES: "5242880",
