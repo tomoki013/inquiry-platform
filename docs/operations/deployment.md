@@ -138,8 +138,8 @@ binding の `props.projects` と保存済みの outbound message の Project が
 場合だけ記録する。本文・宛先は渡さない。送信確定より receipt が先に届く場合は
 404 になるので、バックエンドは webhook を再試行させる。重複は成功、異なる
 Message-ID による上書きは 409。これで受信返信のスレッド照合を維持する。
-メール取得も許可された専用キーを使う場合だけ `lookupMessageIds: true` を設定
-できる。未設定の共有プロバイダは従来の取得処理を維持する。
+メール取得も許可されたキーを使う場合だけ `lookupMessageIds: true` を設定できる。
+共有の `MAIL_API_KEY` を使うルートも同じで、未設定なら取得しない。
 
 `reportReceiptTemplate` に、その Project の返信テンプレートの key を指定すると、
 通報の受付メールをそのテンプレートで書く（指定しなければ基盤の汎用文面）。

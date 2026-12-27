@@ -148,6 +148,8 @@ export function projectMailResolver(
   secrets: object,
   fallback: MailProvider,
   fetcher?: typeof fetch,
+  /** The same shared key, for routes that say it may read mail records. */
+  fallbackWithLookup: MailProvider = fallback,
 ): (appId: string | undefined) => ProjectMailDelivery {
   const routes =
     raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -164,7 +166,9 @@ export function projectMailResolver(
     const delivery: ProjectMailDelivery = {
       mail:
         parsed.success && parsed.data.apiKeyBinding === "MAIL_API_KEY"
-          ? fallback
+          ? parsed.data.lookupMessageIds
+            ? fallbackWithLookup
+            : fallback
           : parsed.success && typeof key === "string" && key.trim()
             ? new ResendMailProvider(
                 key,
