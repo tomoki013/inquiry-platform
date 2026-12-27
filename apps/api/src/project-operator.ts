@@ -40,7 +40,7 @@ import { ExternalMailDesk } from "./domain/external-mail-desk";
 import { internalFailure, validationFailure } from "./domain/failures";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
-import { inquiryShareContext, shareThread, takeInquiryShare } from "./inquiry-share";
+import { inquiryShareContext, shareThread } from "./inquiry-share";
 import { buildServices } from "./services";
 
 const forbidden = {
@@ -659,25 +659,6 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       });
     } catch (error) {
       return internalFailure("operator.createShare", error);
-    }
-  }
-
-  /** Redeems a code of this project, once. The project's MCP server signs its caller in. */
-  async takeShare(projectSlug: string, code: string): Promise<Result<OperatorSharedExcerpts>> {
-    try {
-      const scoped = await this.scope(projectSlug);
-      if (!scoped.ok) return scoped;
-      if (typeof code !== "string") return notFound;
-      return await takeInquiryShare(
-        this.env,
-        null,
-        code,
-        Scope.service(scoped.app.id),
-        this.services.features.sharing(),
-        { type: "app", id: scoped.grant.caller },
-      );
-    } catch (error) {
-      return internalFailure("operator.takeShare", error);
     }
   }
 

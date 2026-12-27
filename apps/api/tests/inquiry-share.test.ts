@@ -38,9 +38,16 @@ function core(slug: string, enabled = true) {
     PROJECT_FEATURES: { [serviceId]: { inquiryShare: enabled } },
   });
 }
+/** The one place a code is redeemed. */
+const take = (token: string, reader = "reader-1", enabled = true) =>
+  new InquiryShares(createExecutionContext(), {
+    ...testEnv,
+    PII_ENCRYPTION_KEYS: keys,
+    PROJECT_FEATURES: { [serviceId]: { inquiryShare: enabled } },
+  }).take(token, reader);
 const packet = (text: string) => ({ reviewed: true, messages: [{ speaker: "customer", text }] });
 
-it("hands off only reviewed excerpts once to their owner and current project scope", async () => {
+it("hands off only reviewed excerpts once while the project may share", async () => {
   const operator = core("orbit");
   const actor = "operator-1";
   expect(await operator.inquiryShareContext(ticketId)).toEqual({
@@ -73,10 +80,9 @@ it("hands off only reviewed excerpts once to their owner and current project sco
   if (!first.ok || !last.ok) throw new Error(JSON.stringify({ first, last }));
   const { token } = last.value;
   for (const rejected of [
-    await operator.takeInquiryShare(first.value.token, actor),
-    await operator.takeInquiryShare(token, "other-operator"),
-    await core("prism").takeInquiryShare(token, actor),
-    await core("orbit", false).takeInquiryShare(token, actor),
+    await take(first.value.token, actor),
+    await take(token, ""),
+    await take(token, actor, false),
   ])
     expect(rejected).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
   const stored = await testEnv.DB.prepare(
@@ -84,10 +90,7 @@ it("hands off only reviewed excerpts once to their owner and current project sco
   ).first();
   expect(JSON.stringify(stored)).not.toContain(token);
   expect(JSON.stringify(stored)).not.toContain("The approved excerpt");
-  const taken = await Promise.all([
-    operator.takeInquiryShare(token, actor),
-    operator.takeInquiryShare(token, actor),
-  ]);
+  const taken = await Promise.all([take(token, actor), take(token, actor)]);
   expect(taken.filter((r) => r.ok)).toEqual([
     { ok: true, value: { messages: packet("The approved excerpt").messages } },
   ]);
@@ -116,7 +119,7 @@ it("hands off only reviewed excerpts once to their owner and current project sco
   await testEnv.DB.prepare("UPDATE inquiry_mcp_shares SET expires_at=?")
     .bind(Date.now() - 1)
     .run();
-  expect(await operator.takeInquiryShare(expired.value.token, actor)).toMatchObject({
+  expect(await take(expired.value.token)).toMatchObject({
     ok: false,
     error: { code: "NOT_FOUND" },
   });
@@ -124,7 +127,7 @@ it("hands off only reviewed excerpts once to their owner and current project sco
   const revoked = await operator.createInquiryShare(threadId, packet("Revoked"), actor);
   if (!revoked.ok) throw new Error(revoked.error.message);
   await operator.revokeInquiryShare(actor);
-  expect(await operator.takeInquiryShare(revoked.value.token, actor)).toMatchObject({
+  expect(await take(revoked.value.token)).toMatchObject({
     ok: false,
     error: { code: "NOT_FOUND" },
   });
@@ -140,7 +143,7 @@ function consoleOf(slug: string, caller = `${slug}-api`) {
   });
 }
 
-it("lets a project's console share its own ticket and only its own binding redeem it", async () => {
+it("lets a project's console share its own ticket and nobody else's", async () => {
   const own = consoleOf("orbit");
   const other = consoleOf("prism");
   const person = { id: "operator-1" };
@@ -164,38 +167,24 @@ it("lets a project's console share its own ticket and only its own binding redee
   const made = await own.createShare("orbit", ticketId, packet("The approved excerpt"), person);
   if (!made.ok) throw new Error(made.error.message);
   const { token } = made.value;
-  expect(await other.takeShare("prism", token)).toMatchObject({ error: { code: "NOT_FOUND" } });
-  expect(await core("orbit").takeInquiryShare(token, person.id)).toMatchObject({
-    error: { code: "NOT_FOUND" },
-  });
-  expect(await own.takeShare("orbit", token)).toEqual({
+  expect(await take(token)).toEqual({
     ok: true,
     value: { messages: packet("The approved excerpt").messages },
   });
-  expect(await own.takeShare("orbit", token)).toMatchObject({ error: { code: "NOT_FOUND" } });
 });
 
 it("redeems any sharing project's code once through the common door, and names the reader", async () => {
-  const door = (enabled: boolean) =>
-    new InquiryShares(createExecutionContext(), {
-      ...testEnv,
-      PII_ENCRYPTION_KEYS: keys,
-      PROJECT_FEATURES: { [serviceId]: { inquiryShare: enabled } },
-    });
   const person = { id: "operator-1" };
   const made = await consoleOf("orbit").createShare("orbit", ticketId, packet("Cleared"), person);
   if (!made.ok) throw new Error(made.error.message);
   const { token } = made.value;
   for (const refused of [
-    await door(true).take(token, ""),
-    await door(true).take("0".repeat(64), "reader-1"),
-    await door(false).take(token, "reader-1"),
+    await take(token, ""),
+    await take("0".repeat(64), "reader-1"),
+    await take(token, "reader-1", false),
   ])
     expect(refused).toMatchObject({ error: { code: "NOT_FOUND" } });
-  const both = await Promise.all([
-    door(true).take(token, "reader-1"),
-    door(true).take(token, "reader-1"),
-  ]);
+  const both = await Promise.all([take(token, "reader-1"), take(token, "reader-1")]);
   expect(both.filter(({ ok }) => ok)).toEqual([
     { ok: true, value: { messages: packet("Cleared").messages } },
   ]);

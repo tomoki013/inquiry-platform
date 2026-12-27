@@ -50,12 +50,7 @@ import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { putReportEvidence } from "./evidence";
 import { json, readBounded } from "./http";
-import {
-  inquiryShareContext,
-  revokeInquiryShare,
-  shareThread,
-  takeInquiryShare,
-} from "./inquiry-share";
+import { inquiryShareContext, revokeInquiryShare, shareThread } from "./inquiry-share";
 import { privateCipher } from "./privacy/crypto";
 import { privateBucket } from "./privacy/files";
 import { migratePrivateStorage } from "./privacy/maintenance";
@@ -399,20 +394,6 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     return this.within(this.ticketIn(ticketId), "問い合わせ", () =>
       inquiryShareContext(this.services, ticketId),
     );
-  }
-  async takeInquiryShare(token: string, actorId: string) {
-    try {
-      return await takeInquiryShare(
-        this.env,
-        actorId,
-        token,
-        await this.scope(),
-        this.services.features.sharing(),
-        { type: "admin", id: actorId },
-      );
-    } catch (error) {
-      return internalFailure("inquiryShare.take", error);
-    }
   }
   async revokeInquiryShare(actorId: string) {
     try {

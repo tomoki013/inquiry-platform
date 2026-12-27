@@ -92,13 +92,13 @@ Core の `vars.PROJECT_FEATURES` は、Project の不変 ID をキーにして `
 
 Secret は Core に登録する。Project の画面は公開 sitekey と同じ action を使い、バックエンドから SDK の `turnstileToken` を添えて送る。サーバー間受付を許可するときは専用 binding を作り、その `caller` を `trustedCallers` に指定する。公開フォームと共有する binding の caller は指定しない。
 
-問い合わせの専用 MCP は、migration `0023_inquiry_mcp_shares.sql` の適用後、Gateway に `ENABLE_INQUIRY_MCP: "true"` を設定すると `/inquiry-mcp` で利用できる。Core の個人情報保護用暗号化キーが必要。管理画面を別 Worker で運用している場合はこのパスも Gateway に転送する。Access で管理画面と同じ操作者として認証できる Streamable HTTP クライアントを使う。 [MCP のトランスポート仕様](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+問い合わせを AI に共有する機能は、migration `0023_inquiry_mcp_shares.sql` の適用後に使える。Core の個人情報保護用暗号化キーが必要。共通の管理画面からの発行は、Gateway に `ENABLE_INQUIRY_MCP: "true"` を設定する。
 
 Core の `PROJECT_FEATURES` で Project ID ごとに `inquiryShare: true`（`inquiry` と同じ階層）を指定する。既定はオフで、オフにすると新規発行と既存コードの引き換えを拒否する。
 
-Project 自身の管理画面からは、`ProjectOperator` の `shareSource`（共有のもとになるやり取り）、`createShare`（確認した文章をコードにする）、`takeShare`（コードを1回だけ引き換える）を使う。`takeShare` は、Project 自身の MCP サーバーが接続元の本人を認証してから呼ぶ。コードはその Project の binding からしか引き換えられない。MCP の応答は SDK の `inquiryShareMcp` で作れる。Gateway の `/inquiry-mcp` は Gateway の scope の Project だけを扱う。
+Project 自身の管理画面からは、`ProjectOperator` の `shareSource`（共有のもとになるやり取り）、`createShare`（確認した文章をコードにする）を使う。引き換えはできない。
 
-**全 Project で1つの入口にする場合は `apps/share-mcp` を使う。** 各管理画面はコードの発行だけを担当し、AI は1つの MCP（`/mcp`）でどの Project のコードも読める。`share-mcp.config.ts` に custom domain、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、Core の `InquiryShares` への binding を書く。Access アプリは MCP 専用に作り、Managed OAuth を有効にして、許可する人だけをポリシーに入れる。Worker も Access の JWT を検証し、設定が無い間と service token はすべて拒否する。`InquiryShares` ができるのは引き換えだけで、一覧も検索も無い。ここを通れる人は全 Project のコードを引き換えられるので、Project ごとに担当者が分かれる運用では使わない。監査ログの `inquiry_share.redeemed` には Access の subject が残る。
+**コードを読む入口は `apps/share-mcp` の1つだけ。** 各管理画面はコードの発行だけを担当し、AI は1つの MCP（`/mcp`）でどの Project のコードも読める。`share-mcp.config.ts` に custom domain、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、Core の `InquiryShares` への binding を書く。Access アプリは MCP 専用に作り、Managed OAuth を有効にして、許可する人だけをポリシーに入れる。Worker も Access の JWT を検証し、設定が無い間と service token はすべて拒否する。`InquiryShares` ができるのは引き換えだけで、一覧も検索も無い。ここを通れる人は全 Project のコードを引き換えられるので、Project ごとに担当者が分かれる運用では使わない。監査ログの `inquiry_share.redeemed` には Access の subject が残る。
 
 対外メールも `ProjectOperator` の `externalMail` で扱う。渡す `operator.id` は、`EXTERNAL_MAIL_OPERATORS` に登録した ID と一致させる。登録の無い人には「Projectが見つかりませんでした」を返す。
 

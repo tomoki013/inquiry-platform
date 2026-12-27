@@ -213,10 +213,6 @@ export interface AdminCoreApi {
     input: unknown,
     actorId: string,
   ): Promise<Result<{ token: string; expiresAt: string }>>;
-  takeInquiryShare(
-    token: string,
-    actorId: string,
-  ): Promise<Result<{ messages: { speaker: "customer" | "support"; text: string }[] }>>;
   revokeInquiryShare(actorId: string): Promise<Result<null>>;
   createInquiryReplyDraft(
     threadId: string,

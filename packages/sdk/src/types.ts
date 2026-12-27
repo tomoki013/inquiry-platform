@@ -548,7 +548,6 @@ export interface ProjectOperatorApi {
     share: OperatorShareInput,
     operator: OperatorRef,
   ): Promise<IntakeResult<OperatorShare>>;
-  takeShare(projectSlug: string, code: string): Promise<IntakeResult<OperatorSharedExcerpts>>;
   externalMail(
     projectSlug: string,
     operation: ExternalMailOperation,

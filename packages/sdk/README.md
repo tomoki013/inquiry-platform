@@ -184,13 +184,8 @@ const share = await tickets.createShare(
 // share.value.token: one use, ten minutes; the operator's next share replaces it.
 ```
 
-The project's own MCP server signs its caller in and then redeems the code. Only
-a binding of the same project can. `inquiryShareMcp` is a ready server with that
-one tool, for a project that has none:
-
-```ts
-return inquiryShareMcp(request, null, (code) => tickets.takeShare(code));
-```
+The code is read through the platform's one MCP server (`apps/share-mcp`), not by
+the project: a console makes codes and nothing else redeems them.
 
 ### External mail
 
