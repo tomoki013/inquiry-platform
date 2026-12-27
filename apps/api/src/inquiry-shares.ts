@@ -1,7 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { OperatorSharedExcerpts, Result } from "@inquiry-platform/core";
 import { internalFailure, notFound } from "./domain/failures";
-import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { takeInquiryShare } from "./inquiry-share";
 import { buildServices } from "./services";
@@ -17,7 +16,7 @@ export class InquiryShares extends WorkerEntrypoint<AdminCoreEnv> {
       return notFound("共有");
     try {
       const { features } = buildServices(this.env, (work) => this.ctx.waitUntil(work));
-      return await takeInquiryShare(this.env, null, code, Scope.all, features.sharing(), {
+      return await takeInquiryShare(this.env, code, features.sharing(), {
         type: "admin",
         id: readerId,
       });

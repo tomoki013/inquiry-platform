@@ -3,7 +3,6 @@ import { z } from "zod";
 import { AuditRepository } from "./db/audit";
 import { internalFailure, notFound } from "./domain/failures";
 import { sha256Hex } from "./domain/identity";
-import type { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { privateCipher } from "./privacy/crypto";
 import type { buildServices } from "./services";
@@ -90,17 +89,10 @@ async function createInquiryShare(
   return ok({ token, expiresAt: new Date(expiresAt).toISOString() });
 }
 
-/**
- * `actor` is who must have made the share, or `null` where the caller's own
- * scope is the whole condition: a Project's console and its MCP server know the
- * same person under different ids, and only that Project's binding gets here.
- * `taker` is who the audit row names: that person, or the Project's Worker.
- */
+/** Redeems a code once. `taker` is the person the audit row names. */
 export async function takeInquiryShare(
   env: AdminCoreEnv,
-  actor: string | null,
   token: string,
-  scope: Scope,
   allowedServices: readonly string[],
   taker: ActorRef,
 ) {
@@ -112,12 +104,10 @@ export async function takeInquiryShare(
     .bind(tokenHash)
     .first<string>("service_id");
   if (!owner) return fail("NOT_FOUND", "共有が見つかりません。");
-  const grant = scope.where("service_id");
   const take = env.DB.prepare(
-    `DELETE FROM inquiry_mcp_shares WHERE actor_id=COALESCE(?,actor_id) AND token_hash=? AND expires_at>?
-      AND service_id IN (SELECT value FROM json_each(?))
-      ${grant ? `AND ${grant.sql}` : ""} RETURNING context_ciphertext`,
-  ).bind(actor, tokenHash, Date.now(), JSON.stringify(allowedServices), ...(grant?.values ?? []));
+    `DELETE FROM inquiry_mcp_shares WHERE token_hash=? AND expires_at>?
+      AND service_id IN (SELECT value FROM json_each(?)) RETURNING context_ciphertext`,
+  ).bind(tokenHash, Date.now(), JSON.stringify(allowedServices));
   const [taken] = await env.DB.batch<{ context_ciphertext: string }>([
     take,
     new AuditRepository(env.DB).statement(

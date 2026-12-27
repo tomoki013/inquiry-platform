@@ -1,5 +1,5 @@
 import type { AdminIdentity } from "@inquiry-platform/core";
-import { can, inquiryShareMcp, permissionFor } from "@inquiry-platform/core";
+import { can, permissionFor } from "@inquiry-platform/core";
 import { Hono } from "hono";
 import type { AdminWebEnv } from "./env";
 import { failure } from "./http";
@@ -78,16 +78,6 @@ export function createApp() {
   });
 
   registerApiRoutes(app as AdminApi);
-
-  app.all("/inquiry-mcp", (c) => {
-    if (c.env.ENABLE_INQUIRY_MCP !== "true") return c.notFound();
-    const identity = c.get("identity");
-    if (!can(identity.role, "support:reply")) return c.notFound();
-    const core = c.get("core");
-    return inquiryShareMcp(c.req.raw, c.env.ADMIN_ORIGIN, (code) =>
-      core.takeInquiryShare(code, identity.id),
-    );
-  });
 
   // No HTML fallback. A typo, an attempted UI route, and an unknown API route
   // all receive the same machine-readable 404 contract.

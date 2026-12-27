@@ -158,8 +158,6 @@ export interface ProjectOperatorClient {
     share: OperatorShareInput,
     operator: OperatorRef,
   ): Promise<IntakeResult<OperatorShare>>;
-  /** For the project's own MCP server, once it knows who is calling. */
-  takeShare(code: string): Promise<IntakeResult<OperatorSharedExcerpts>>;
   /** `operator.id` must be one of the deployment's `EXTERNAL_MAIL_OPERATORS`. */
   externalMail(
     operation: ExternalMailOperation,
@@ -211,7 +209,6 @@ export function createProjectOperatorClient(
     shareSource: (ticketRef) => call((api) => api.shareSource(projectSlug, ticketRef)),
     createShare: (ticketRef, share, operator) =>
       call((api) => api.createShare(projectSlug, ticketRef, share, operator)),
-    takeShare: (code) => call((api) => api.takeShare(projectSlug, code)),
     externalMail: (operation, operator) =>
       call((api) => api.externalMail(projectSlug, operation, operator)),
   };
