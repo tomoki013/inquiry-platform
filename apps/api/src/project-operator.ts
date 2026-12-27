@@ -653,7 +653,10 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       if (!actor?.id) return forbidden;
       const ticket = await this.ticket(scoped.app, ref);
       if (!ticket?.thread_id) return notFound;
-      return await shareThread(this.env, this.services, ticket.thread_id, share, actor.id);
+      return await shareThread(this.env, this.services, ticket.thread_id, share, {
+        type: actor.type,
+        id: actor.id,
+      });
     } catch (error) {
       return internalFailure("operator.createShare", error);
     }
@@ -671,6 +674,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
         code,
         Scope.service(scoped.app.id),
         this.services.features.sharing(),
+        { type: "app", id: scoped.grant.caller },
       );
     } catch (error) {
       return internalFailure("operator.takeShare", error);

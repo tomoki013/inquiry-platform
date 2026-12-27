@@ -103,6 +103,8 @@ Project 自身の管理画面からは、`ProjectOperator` の `shareSource`（�
 
 `read_approved_inquiry` はその操作者の10分間・1回限りのコードで確認済みの発言だけを返す。新しいコードを作ると前のコードは無効になる。受け取った文章で返信案を作り、`{{userName}}` のような箇所は管理画面に戻って差し替える。専用 MCP が持つツールはこの読み取り操作のみ。
 
+発行と引き換えは監査ログに `inquiry_share.created` と `inquiry_share.redeemed` として残る。両者は `shareId`（コードのハッシュの先頭）で対応づく。コードと文章は記録しない。拒否した引き換えは記録しない。
+
 ### Project ごとの送信キーとブランド（v0.3.2+）
 
 共通 API を使いながら送信契約を分けるには、Core の `vars.PROJECT_MAIL_PROVIDERS`

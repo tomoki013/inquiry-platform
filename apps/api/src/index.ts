@@ -389,7 +389,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
   }
   createInquiryShare(threadId: string, input: unknown, actorId: string) {
     return this.within(this.threadIn(threadId), "問い合わせ", () =>
-      shareThread(this.env, this.services, threadId, input, actorId),
+      shareThread(this.env, this.services, threadId, input, { type: "admin", id: actorId }),
     );
   }
   async inquiryShareServices() {
@@ -409,6 +409,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
         token,
         await this.scope(),
         this.services.features.sharing(),
+        { type: "admin", id: actorId },
       );
     } catch (error) {
       return internalFailure("inquiryShare.take", error);
