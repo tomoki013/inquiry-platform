@@ -1,0 +1,25 @@
+{
+  "name": "@inquiry-platform/share-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev --port 8790",
+    "build": "cf deploy --dry-run",
+    "check": "cf workers types && tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cf-typegen": "cf workers types"
+  },
+  "dependencies": {
+    "@inquiry-platform/core": "workspace:*",
+    "jose": "^6.2.13"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "cf": "1.0.0-rc.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5",
+    "wrangler": "^4.171.0"
+  }
+}

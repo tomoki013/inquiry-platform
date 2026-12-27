@@ -11,6 +11,7 @@
   api.config.ts           Core（apps/api）の cf 設定
   admin.config.ts         API gateway（apps/admin）の cf 設定
   mail-ingress.config.ts  任意。受信メール（apps/mail-ingress）の cf 設定
+  share-mcp.config.ts     任意。AI への共有の共通 MCP（apps/share-mcp）の cf 設定
   seed.ts             任意。初期データ（DeploymentSeed、apps/api/seed/types.ts）
 ```
 
@@ -95,7 +96,9 @@ Secret は Core に登録する。Project の画面は公開 sitekey と同じ a
 
 Core の `PROJECT_FEATURES` で Project ID ごとに `inquiryShare: true`（`inquiry` と同じ階層）を指定する。既定はオフで、オフにすると新規発行と既存コードの引き換えを拒否する。
 
-Project 自身の管理画面からは、`ProjectOperator` の `shareSource`（共有のもとになるやり取り）、`createShare`（確認した文章をコードにする）、`takeShare`（コードを1回だけ引き換える）を使う。`takeShare` は、Project 自身の MCP サーバーが接続元の本人を認証してから呼ぶ。コードはその Project の binding からしか引き換えられない。MCP の応答は SDK の `inquiryShareMcp` で作れる。基盤の Gateway に他の Project 用の入口は無い。
+Project 自身の管理画面からは、`ProjectOperator` の `shareSource`（共有のもとになるやり取り）、`createShare`（確認した文章をコードにする）、`takeShare`（コードを1回だけ引き換える）を使う。`takeShare` は、Project 自身の MCP サーバーが接続元の本人を認証してから呼ぶ。コードはその Project の binding からしか引き換えられない。MCP の応答は SDK の `inquiryShareMcp` で作れる。Gateway の `/inquiry-mcp` は Gateway の scope の Project だけを扱う。
+
+**全 Project で1つの入口にする場合は `apps/share-mcp` を使う。** 各管理画面はコードの発行だけを担当し、AI は1つの MCP（`/mcp`）でどの Project のコードも読める。`share-mcp.config.ts` に custom domain、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、Core の `InquiryShares` への binding を書く。Access アプリは MCP 専用に作り、Managed OAuth を有効にして、許可する人だけをポリシーに入れる。Worker も Access の JWT を検証し、設定が無い間と service token はすべて拒否する。`InquiryShares` ができるのは引き換えだけで、一覧も検索も無い。ここを通れる人は全 Project のコードを引き換えられるので、Project ごとに担当者が分かれる運用では使わない。監査ログの `inquiry_share.redeemed` には Access の subject が残る。
 
 対外メールも `ProjectOperator` の `externalMail` で扱う。渡す `operator.id` は、`EXTERNAL_MAIL_OPERATORS` に登録した ID と一致させる。登録の無い人には「Projectが見つかりませんでした」を返す。
 
@@ -211,7 +214,7 @@ node scripts/deploy.mjs <deployment-dir> check
 | `check` | 設定済み Worker の `cf deploy --dry-run`。bindings と vars を目で確認する |
 | `migrate` | `cf d1 migrations apply <api.config.ts の D1 id> --dir migrations` |
 | `seed [--dry-run]` | `seed.ts` を SQL にして `cf d1 raw <id> --batch`（1 トランザクション）。`--dry-run` は SQL を表示するだけ |
-| `deploy <api\|gateway\|mail-ingress\|all> [--dry-run]` | デプロイ。`all` は api → gateway → 設定がある場合は mail-ingress の順 |
+| `deploy <api\|gateway\|mail-ingress\|share-mcp\|all> [--dry-run]` | デプロイ。`all` は api → gateway → 設定がある場合は mail-ingress、share-mcp の順 |
 
 cf の認証は `cf auth login`、または CI では `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID`。設定ファイルはコピーされず、デプロイ側のディレクトリから直接読まれる。
 

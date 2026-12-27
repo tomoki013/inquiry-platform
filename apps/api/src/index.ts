@@ -947,6 +947,7 @@ async function stream(
 
 export { HeldContacts } from "./held-contacts";
 export { InquiryOperations } from "./inquiry-operations";
+export { InquiryShares } from "./inquiry-shares";
 export { HeldIntake, Intake } from "./intake";
 export { ProjectOperator } from "./project-operator";
 export { ReporterMail } from "./reporter-mail";

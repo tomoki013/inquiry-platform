@@ -4,7 +4,7 @@
 //   node scripts/deploy.mjs <deployment-dir> check
 //   node scripts/deploy.mjs <deployment-dir> migrate
 //   node scripts/deploy.mjs <deployment-dir> seed [--dry-run]
-//   node scripts/deploy.mjs <deployment-dir> deploy <api|gateway|mail-ingress|all> [--dry-run]
+//   node scripts/deploy.mjs <deployment-dir> deploy <api|gateway|mail-ingress|share-mcp|all> [--dry-run]
 //
 // The `cloudflare.config.ts` files in this repository hold placeholders. A
 // deployment keeps its real configuration — Worker names, D1 id, routes,
@@ -13,6 +13,7 @@
 //   <deployment-dir>/api.config.ts           required
 //   <deployment-dir>/admin.config.ts         required
 //   <deployment-dir>/mail-ingress.config.ts  optional
+//   <deployment-dir>/share-mcp.config.ts     optional
 //   <deployment-dir>/seed.ts                 optional, a DeploymentSeed module
 //
 // cf runs in apps/<app>/ with INQUIRY_DEPLOYMENT_DIR set, and that app's
@@ -31,7 +32,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const APPS = ["api", "admin", "mail-ingress"];
+const APPS = ["api", "admin", "mail-ingress", "share-mcp"];
+const OPTIONAL = ["mail-ingress", "share-mcp"];
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -46,7 +48,7 @@ function usage() {
       "  check                                   cf deploy --dry-run for every Worker",
       "  migrate                                 apply D1 migrations (remote)",
       "  seed [--dry-run]                        apply <deployment-dir>/seed.ts (remote)",
-      "  deploy <api|gateway|mail-ingress|all> [--dry-run]",
+      "  deploy <api|gateway|mail-ingress|share-mcp|all> [--dry-run]",
     ].join("\n"),
   );
   process.exit(2);
@@ -56,7 +58,7 @@ if (!dirArg || !command) usage();
 // Relative to where the command was started, also when run through `pnpm run`.
 const deployment = resolve(process.env.INIT_CWD ?? process.cwd(), dirArg);
 const deploymentApps = APPS.filter(
-  (app) => app !== "mail-ingress" || existsSync(join(deployment, "mail-ingress.config.ts")),
+  (app) => !OPTIONAL.includes(app) || existsSync(join(deployment, `${app}.config.ts`)),
 );
 // Each app's cloudflare.config.ts reads this (scripts/deployment-config.mts).
 const env = { ...process.env, INQUIRY_DEPLOYMENT_DIR: deployment };
@@ -165,7 +167,7 @@ switch (command) {
         : APPS.includes(normalizedTarget)
           ? [normalizedTarget]
           : usage();
-    // api first: the other two bind to it, and a Service Binding cannot point
+    // api first: the others bind to it, and a Service Binding cannot point
     // at a Worker that does not exist yet.
     for (const app of apps) deploy(app, dryRun);
     break;

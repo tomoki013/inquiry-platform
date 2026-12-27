@@ -18,6 +18,7 @@
 | `apps/api` | Ticket / Report / Support / Reply / Notification / Audit の全ドメイン規則と D1・R2 | `inquiry-core`（route なし、Service Binding のみ） |
 | `apps/admin` | API gateway。Cloudflare Access の JWT 検証、認可、CSRF 保護、`/api/*`。UI は提供しない | `inquiry-api` |
 | `apps/mail-ingress` | 受信メールを Ticket に繋ぐ | `inquiry-mail-ingress` |
+| `apps/share-mcp` | 任意。確認済みの問い合わせを共有コードで AI に渡す MCP。全 Project で1つ | `inquiry-share-mcp` |
 | `packages/core` | 境界そのもの: 型・zod・`AdminCoreApi`・API descriptor・エラー語彙・認可表 | — |
 | `packages/notification` | `./mail`（Resend / 未設定）と `./push`（Web Push、Web Crypto のみ） | — |
 | `packages/sdk` | Project が使う契約とクライアント（依存ゼロ） | — |
