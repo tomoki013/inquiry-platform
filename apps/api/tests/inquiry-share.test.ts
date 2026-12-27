@@ -94,6 +94,32 @@ it("hands off only reviewed excerpts once to their owner and current project sco
     0,
   );
 
+  // Two codes were made and one was read, once: refused attempts leave no row.
+  const { results: audit } = await testEnv.DB.prepare(
+    "SELECT actor_type,actor_id,action,target_type,target_id,metadata_json FROM audit_logs WHERE action LIKE 'inquiry_share.%' ORDER BY rowid",
+  ).all<{ action: string; metadata_json: string }>();
+  const who = { actor_type: "admin", actor_id: actor };
+  expect(audit).toMatchObject([
+    { ...who, action: "inquiry_share.created", target_type: "support_thread", target_id: threadId },
+    { ...who, action: "inquiry_share.created", target_type: "support_thread", target_id: threadId },
+    { ...who, action: "inquiry_share.redeemed", target_type: "app", target_id: serviceId },
+  ]);
+  const ids = audit.map((row) => JSON.parse(row.metadata_json).shareId);
+  expect(ids[2]).toBe(ids[1]);
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(JSON.stringify(audit)).not.toContain(token);
+  expect(JSON.stringify(audit)).not.toContain('excerpt"');
+
+  const expired = await operator.createInquiryShare(threadId, packet("Too late"), actor);
+  if (!expired.ok) throw new Error(expired.error.message);
+  await testEnv.DB.prepare("UPDATE inquiry_mcp_shares SET expires_at=?")
+    .bind(Date.now() - 1)
+    .run();
+  expect(await operator.takeInquiryShare(expired.value.token, actor)).toMatchObject({
+    ok: false,
+    error: { code: "NOT_FOUND" },
+  });
+
   const revoked = await operator.createInquiryShare(threadId, packet("Revoked"), actor);
   if (!revoked.ok) throw new Error(revoked.error.message);
   await operator.revokeInquiryShare(actor);
