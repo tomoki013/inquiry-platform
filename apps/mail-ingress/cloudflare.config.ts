@@ -28,9 +28,10 @@ const placeholder = defineConfig({
         name: "inquiry-private-files",
       }),
       // D1 stays in Core. Raw mail is journaled directly to the shared bucket.
-      ADMIN_CORE: bindings.worker({
+      // `MailIngress` only takes raw mail: this Worker cannot read a record.
+      MAIL_CORE: bindings.worker({
         worker: "inquiry-core",
-        exportName: "AdminCore",
+        exportName: "MailIngress",
       }),
       // SUPPORT_FORWARD_EMAIL is a Secret, not a var: it is the operator's
       // personal address and does not belong in git. Set with:

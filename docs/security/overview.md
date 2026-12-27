@@ -23,6 +23,7 @@
 ## 既知の未対応
 
 - `mail-ingress` は DKIM / SPF を検証しない。
+- `mail-ingress` が Core に渡せるのは受信メールの原文だけ（`MailIngress`）。問い合わせの一覧・本文・設定・返信には届かない。
 - Core は Service Binding の呼び出し元を信頼する。Core 内での role 再検証はしていない（`AdminCore` に到達できる Worker が限られるため）。
 - `ProjectOperator` の `props` は binding を書いた側（同じ Cloudflare アカウントの Worker）が決める。アカウント内の Worker は信頼境界の内側として扱う。誰がその Project の管理画面を使えるかは Project 側の認証の責務で、基盤は `operator.id` を監査に残すだけ。
 - role による UI の出し分けは利用者クライアントの責務（サーバ側では常に拒否される）。

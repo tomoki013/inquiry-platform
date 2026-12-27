@@ -37,7 +37,7 @@ export default ({ bindings, defineConfig, triggers }) =>
 
 | 設定 | 何を入れるか |
 |---|---|
-| `worker.name` | Worker 名。`admin.config.ts` と `mail-ingress.config.ts` の `bindings.worker({ worker })` は Core の Worker 名に合わせる |
+| `worker.name` | Worker 名。`admin.config.ts` と `mail-ingress.config.ts` の `bindings.worker({ worker })` は Core の Worker 名に合わせる。`mail-ingress` の binding は `MAIL_CORE`（`exportName: "MailIngress"`） |
 | `api.config.ts` の `bindings.d1` / `bindings.r2` | `cf d1 create --name <name>` / `cf r2 buckets create` で作った資源 |
 | `api.config.ts` の `bindings.text` / `bindings.json` | 送受信アドレス、`ADMIN_ORIGIN`（旧互換の origin）、`OPERATOR_TICKET_URL_TEMPLATE`、`BRANDING`、`SIGNED_MODERATION` |
 | `api.config.ts` の `bindings.worker` | Moderation adapter を実装した Project の Worker（`SIGNED_MODERATION` の値と同じ binding 名） |

@@ -1,5 +1,5 @@
 import { inquiryShareMcp, type OperatorSharedExcerpts, type Result } from "@inquiry-platform/core";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { verifyAccessToken } from "@inquiry-platform/core/access";
 
 export interface ShareMcpEnv {
   ACCESS_TEAM_DOMAIN: string;
@@ -7,27 +7,12 @@ export interface ShareMcpEnv {
   SHARES: { take(code: string, readerId: string): Promise<Result<OperatorSharedExcerpts>> };
 }
 
-const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
-
 /** The Access subject of the person calling. A service token has none and is refused. */
 async function reader(request: Request, env: ShareMcpEnv): Promise<string | null> {
   const { ACCESS_TEAM_DOMAIN: domain, ACCESS_AUD: audience } = env;
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!domain || !audience || !token) return null;
-  const keys =
-    keySets.get(domain) ?? createRemoteJWKSet(new URL(`https://${domain}/cdn-cgi/access/certs`));
-  keySets.set(domain, keys);
-  try {
-    const { payload } = await jwtVerify(token, keys, {
-      issuer: `https://${domain}`,
-      audience,
-      algorithms: ["RS256"],
-    });
-    return payload.sub?.trim() || null;
-  } catch {
-    // Not logged: a verification error can quote the token.
-    return null;
-  }
+  return (await verifyAccessToken(token, domain, audience))?.sub ?? null;
 }
 
 /**

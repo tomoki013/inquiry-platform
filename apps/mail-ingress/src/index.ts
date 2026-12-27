@@ -1,4 +1,3 @@
-import type { AdminCoreStub } from "@inquiry-platform/core";
 import { INTERNAL_ORIGIN } from "@inquiry-platform/core";
 import { verifyForwardedSender } from "@inquiry-platform/mail-parser/forward-auth";
 import {
@@ -26,7 +25,8 @@ import { privateBucket } from "../../api/src/privacy/files";
  * A forwarding failure is logged and does not stop the message being stored.
  */
 export interface MailIngressEnv {
-  ADMIN_CORE: AdminCoreStub;
+  /** Core's `MailIngress`: it takes raw mail and answers nothing about records. */
+  MAIL_CORE: { fetch: typeof fetch };
   /** The same private bucket as Core, so its outage cannot lose the original. */
   PRIVATE_FILES: R2Bucket;
   PII_ENCRYPTION_KEYS?: string;
@@ -162,7 +162,7 @@ async function importForward(message: InboundMessage, env: MailIngressEnv, addre
       trustedMx: env.MAIL_IMPORT_TRUST_CLOUDFLARE_MX === "true",
     });
   }
-  const result = await env.ADMIN_CORE.fetch(
+  const result = await env.MAIL_CORE.fetch(
     `${INTERNAL_ORIGIN}/internal/mail-ingress/import/${route.projectSlug}`,
     {
       method: "PUT",
@@ -199,7 +199,7 @@ async function store(
     message.to,
     projectSlug,
   );
-  const response = await env.ADMIN_CORE.fetch(`${INTERNAL_ORIGIN}/internal/mail-ingress/raw`, {
+  const response = await env.MAIL_CORE.fetch(`${INTERNAL_ORIGIN}/internal/mail-ingress/raw`, {
     method: "PUT",
     headers: {
       "Content-Type": "message/rfc822",

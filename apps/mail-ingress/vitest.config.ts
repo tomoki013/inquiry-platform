@@ -17,7 +17,7 @@ export default defineConfig({
          * parse, hand over, forward — and never Admin Core's.
          */
         serviceBindings: {
-          ADMIN_CORE: () => new Response("stub", { status: 501 }),
+          MAIL_CORE: () => new Response("stub", { status: 501 }),
         },
       },
     }),

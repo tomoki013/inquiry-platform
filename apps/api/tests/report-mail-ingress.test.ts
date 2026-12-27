@@ -69,7 +69,7 @@ async function receive(
     PRIVATE_FILES: testEnv.PRIVATE_FILES,
     SUPPORT_EMAIL: "support@example.com",
     MAX_STORED_BYTES: "5242880",
-    ADMIN_CORE: {
+    MAIL_CORE: {
       fetch: async (url: string, init: RequestInit) => {
         const response = await inbound.store(new Request(url, init));
         await jobs.drain();
