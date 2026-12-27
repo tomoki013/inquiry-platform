@@ -16,7 +16,7 @@
 // only ever runs in Node, where cf loads the config; deploy.mjs passes an
 // absolute directory and has already checked that the file exists.
 
-export type DeploymentApp = "api" | "admin" | "mail-ingress";
+export type DeploymentApp = "api" | "admin" | "mail-ingress" | "share-mcp";
 
 export async function deploymentConfig<Helpers, Config>(
   app: DeploymentApp,

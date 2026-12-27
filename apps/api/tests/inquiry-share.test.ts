@@ -1,6 +1,7 @@
 import { createExecutionContext } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { AdminCore } from "../src/index";
+import { InquiryShares } from "../src/inquiry-shares";
 import { ProjectOperator } from "../src/project-operator";
 import { admin, harness, seedApp, testEnv } from "./harness";
 
@@ -172,4 +173,34 @@ it("lets a project's console share its own ticket and only its own binding redee
     value: { messages: packet("The approved excerpt").messages },
   });
   expect(await own.takeShare("orbit", token)).toMatchObject({ error: { code: "NOT_FOUND" } });
+});
+
+it("redeems any sharing project's code once through the common door, and names the reader", async () => {
+  const door = (enabled: boolean) =>
+    new InquiryShares(createExecutionContext(), {
+      ...testEnv,
+      PII_ENCRYPTION_KEYS: keys,
+      PROJECT_FEATURES: { [serviceId]: { inquiryShare: enabled } },
+    });
+  const person = { id: "operator-1" };
+  const made = await consoleOf("orbit").createShare("orbit", ticketId, packet("Cleared"), person);
+  if (!made.ok) throw new Error(made.error.message);
+  const { token } = made.value;
+  for (const refused of [
+    await door(true).take(token, ""),
+    await door(true).take("0".repeat(64), "reader-1"),
+    await door(false).take(token, "reader-1"),
+  ])
+    expect(refused).toMatchObject({ error: { code: "NOT_FOUND" } });
+  const both = await Promise.all([
+    door(true).take(token, "reader-1"),
+    door(true).take(token, "reader-1"),
+  ]);
+  expect(both.filter(({ ok }) => ok)).toEqual([
+    { ok: true, value: { messages: packet("Cleared").messages } },
+  ]);
+  const { results } = await testEnv.DB.prepare(
+    "SELECT actor_type,actor_id,target_id FROM audit_logs WHERE action='inquiry_share.redeemed'",
+  ).all();
+  expect(results).toEqual([{ actor_type: "admin", actor_id: "reader-1", target_id: serviceId }]);
 });
