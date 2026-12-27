@@ -231,3 +231,27 @@ it("asks the mail provider about recent mail only in a scheduled run", async () 
     vi.unstubAllGlobals();
   }
 });
+
+it("never asks a shared mail key for mail records unless its route allows it", async () => {
+  const thread = await open("Quiet");
+  await testEnv.DB.prepare(
+    "INSERT INTO support_messages(id,thread_id,direction,sender,recipient,body_text,transport_id,created_at) VALUES('quiet-1',?,'outbound','a@example.com','b@example.com','Hello','transport-quiet-1',?)",
+  )
+    .bind(thread, new Date().toISOString())
+    .run();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(String(url));
+    return new Response("{}", { status: 401 });
+  });
+  try {
+    for (const routes of [undefined, { [app]: { apiKeyBinding: "MAIL_API_KEY" } }])
+      await buildServices(
+        { ...env, MAIL_API_KEY: "key", PROJECT_MAIL_PROVIDERS: routes } as never,
+        () => {},
+      ).reply.refreshMessageIds();
+    expect(asked).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

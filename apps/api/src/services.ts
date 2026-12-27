@@ -72,10 +72,20 @@ function buildLocalServices(
 
   // One decision, made once: with no key, every send refuses and every other
   // part of the support API still works.
-  const mail: MailProvider = env.MAIL_API_KEY
-    ? new ResendMailProvider(env.MAIL_API_KEY, undefined, branding.mailLogo)
-    : new UnconfiguredMailProvider();
-  const resolveDelivery = projectMailResolver(env.PROJECT_MAIL_PROVIDERS, env, mail);
+  // The shared key is presumed sending-only, as project keys are: asking such a
+  // key for a mail record is refused, and the refresh would ask again forever.
+  const sharedMail = (lookupMessageIds: boolean): MailProvider =>
+    env.MAIL_API_KEY
+      ? new ResendMailProvider(env.MAIL_API_KEY, undefined, branding.mailLogo, lookupMessageIds)
+      : new UnconfiguredMailProvider();
+  const mail = sharedMail(false);
+  const resolveDelivery = projectMailResolver(
+    env.PROJECT_MAIL_PROVIDERS,
+    env,
+    mail,
+    undefined,
+    sharedMail(true),
+  );
   const delivery = (appId: string | undefined) =>
     resolveDelivery(appId ?? env.DEFAULT_MAIL_PROJECT_ID);
 
