@@ -6,5 +6,8 @@ allowBuilds:
   sharp: true
   workerd: true
 overrides:
+  # Security fixes for advisories published by 2026-12-28; each is a range and
+  # only applies where the parent still asks for an affected version.
+  "miniflare>ws": "^8.23.0"
   # GHSA-68fv-2mgg-jv7q: preserve the patched source-map parser in tools.
   "source-map-js": "1.2.2"
