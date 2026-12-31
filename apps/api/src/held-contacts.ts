@@ -62,6 +62,15 @@ export class HeldContacts extends DurableObject<AdminCoreEnv> {
     );
   }
 
+  /** How many contacts wait here and since when. Nothing about them. */
+  async waiting(): Promise<{ waiting: number; since: number | null }> {
+    return this.ctx.storage.sql
+      .exec<{ waiting: number; since: number | null }>(
+        "SELECT count(*) AS waiting,min(received_at) AS since FROM held",
+      )
+      .one();
+  }
+
   override async alarm(): Promise<void> {
     const { HeldIntake } = this.ctx.exports as unknown as {
       HeldIntake(options: { props: IntakeProps }): { fileHeld(...args: unknown[]): unknown };

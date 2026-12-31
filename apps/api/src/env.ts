@@ -87,6 +87,8 @@ export interface AdminCoreEnv {
   TICKET_PLATFORM?: TicketPlatform & TicketIntake & TicketDesk & Pick<TicketAdmin, "handOver">;
   TICKET_PLATFORM_V1?: TicketPlatformV1;
   TICKET_PROJECTS?: unknown;
+  /** Counts of what waits, for the deployment's own monitor. See `domain/metrics.ts`. */
+  METRICS?: AnalyticsEngineDataset;
   /**
    * Holds contacts while the database cannot take them (`held-contacts.ts`).
    * Unset means such a contact is refused, and the form has to say so.
