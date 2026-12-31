@@ -104,6 +104,16 @@ await tickets.reply(ticket.id, { body, idempotencyKey }, { id: operatorId });
 await tickets.setSignature("My App\nhttps://my-app.example", { id: operatorId });
 ```
 
+A project is an app, or a service without one: it works the same, except that
+templates and a signature of its own need an app.
+
+A message in `timeline` lists its files. Read one through your own admin's
+authentication, and pass the response on as it is:
+
+```ts
+const file = await tickets.attachment(ticket.id, attachmentId); // Response; 404 for another ticket's
+```
+
 ### Subjects
 
 A reply's subject follows what a mail client does: `Re:` and the subject of

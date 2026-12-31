@@ -110,6 +110,8 @@ export interface ProjectOperatorClient {
   project(): Promise<IntakeResult<OperatorProject>>;
   listTickets(query?: OperatorTicketQuery): Promise<IntakeResult<OperatorTicketPage>>;
   getTicket(ref: string, offset?: number): Promise<IntakeResult<OperatorTicketDetail>>;
+  /** 503 without a binding. */
+  attachment(ref: string, attachmentId: string): Promise<Response>;
   changeTicket(
     ticketId: string,
     change: OperatorTicketChange,
@@ -188,6 +190,10 @@ export function createProjectOperatorClient(
       call((api) => api.retryDeliveryJob(projectSlug, jobId, operator)),
     listTickets: (query) => call((api) => api.listTickets(projectSlug, query)),
     getTicket: (ref, offset) => call((api) => api.getTicket(projectSlug, ref, offset)),
+    attachment: async (ref, attachmentId) =>
+      binding
+        ? await binding.attachment(projectSlug, ref, attachmentId)
+        : Response.json({ error: "UNAVAILABLE" }, { status: 503 }),
     changeTicket: (ticketId, change, operator) =>
       call((api) => api.changeTicket(projectSlug, ticketId, change, operator)),
     addNote: (ticketId, note, operator) =>

@@ -7,6 +7,8 @@ import {
   type ProjectOperatorApi,
 } from "@inquiry-platform/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FileStore } from "../src/db/files";
+import { SupportRepository } from "../src/db/support";
 import { Intake } from "../src/intake";
 import { ProjectOperator } from "../src/project-operator";
 import { harness, seedApp, testEnv } from "./harness";
@@ -32,6 +34,7 @@ function operator(
     project: entry.project.bind(entry),
     listTickets: entry.listTickets.bind(entry),
     getTicket: entry.getTicket.bind(entry),
+    attachment: entry.attachment.bind(entry),
     changeTicket: entry.changeTicket.bind(entry),
     addNote: entry.addNote.bind(entry),
     previewReply: entry.previewReply.bind(entry),
@@ -815,5 +818,88 @@ describe("ProjectOperator: replying from another of the project's addresses", ()
       error: { code: "FORBIDDEN" },
     });
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("ProjectOperator: files and services without an app", () => {
+  async function attach(ticketId: string, contentType: string, text: string) {
+    const db = testEnv.DB;
+    const message = await db
+      .prepare(
+        "SELECT m.id, m.thread_id FROM support_messages m JOIN tickets t ON t.id = ? JOIN ticket_sources s ON s.ticket_id = t.id AND s.source_type = 'support' AND s.source_id = m.thread_id",
+      )
+      .bind(ticketId)
+      .first<{ id: string; thread_id: string }>();
+    if (!message) throw new Error("fixture has no message");
+    const id = crypto.randomUUID();
+    const key = FileStore.supportKey(message.thread_id, message.id, id);
+    const stored = await new FileStore(testEnv.PRIVATE_FILES).put(
+      key,
+      new TextEncoder().encode(text),
+      contentType,
+    );
+    await new SupportRepository(db)
+      .attachmentStatement({
+        id,
+        messageId: message.id,
+        r2Key: key,
+        contentType,
+        originalFilename: "note.txt",
+        ...stored,
+      })
+      .run();
+    return id;
+  }
+
+  it("lists a mail's files and serves them to its own project only", async () => {
+    const mine = await contact("orbit", "k-1", "a@example.com");
+    const theirs = await contact("prism", "k-2", "b@example.com");
+    const id = await attach(mine.id, "text/plain", "hello");
+    const page = await attach(mine.id, "text/html", "<script>1</script>");
+    const other = await attach(theirs.id, "text/plain", "secret");
+    const own = createProjectOperatorClient(operator(orbitConsole).api, "orbit");
+    const ticket = await own.getTicket(mine.number);
+    const files =
+      ticket.ok &&
+      ticket.value.timeline.flatMap((item) =>
+        item.kind === "message" ? (item.attachments ?? []) : [],
+      );
+    expect(files).toContainEqual({ id, filename: "note.txt" });
+
+    const file = await own.attachment(mine.number, id);
+    expect([file.status, await file.text()]).toEqual([200, "hello"]);
+    expect(file.headers.get("Cache-Control")).toBe("private, no-store");
+    const html = await own.attachment(mine.id, page);
+    expect(html.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(html.headers.get("Content-Disposition")).toMatch(/^attachment/);
+    await html.body?.cancel();
+
+    // Another project's file, ticket or binding: all the same answer.
+    expect((await own.attachment(mine.id, other)).status).toBe(404);
+    expect((await own.attachment(theirs.id, other)).status).toBe(404);
+    expect((await operator(undefined).api.attachment("orbit", mine.id, id)).status).toBe(404);
+    expect((await operator(orbitConsole).api.attachment("prism", theirs.id, other)).status).toBe(
+      404,
+    );
+  });
+
+  it("works a service that has no app, when the binding names it", async () => {
+    const ticket = await contact("orbit", "k-3", "c@example.com");
+    const db = testEnv.DB;
+    await db
+      .prepare("INSERT INTO services(id, name, slug, is_active) VALUES ('desk', 'Desk', 'desk', 1)")
+      .run();
+    await db.prepare("UPDATE tickets SET service_id = 'desk' WHERE id = ?").bind(ticket.id).run();
+    const { api } = operator({ caller: "desk-api", projects: ["desk", "unassigned"] });
+    const desk = createProjectOperatorClient(api, "desk");
+    expect(await desk.project()).toMatchObject({ ok: true, value: { slug: "desk", name: "Desk" } });
+    expect(await desk.getTicket(ticket.number)).toMatchObject({ ok: true });
+    expect(await desk.setSignature("x", person)).toMatchObject({ ok: false });
+    expect(await operator(orbitConsole).api.project("desk")).toMatchObject({
+      error: { code: "FORBIDDEN" },
+    });
+    expect(await api.project("unassigned")).toMatchObject({ error: { code: "NOT_FOUND" } });
+    await db.prepare("UPDATE services SET is_active = 0 WHERE id = 'desk'").run();
+    expect(await api.project("desk")).toMatchObject({ error: { code: "NOT_FOUND" } });
   });
 });

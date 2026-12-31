@@ -256,6 +256,9 @@ export type OperatorTimelineItem =
        * note, a form submission, and mail recorded before subjects were kept. */
       subject: string | null;
       body: string;
+      /** Files that came with it. Their bytes: `attachment`. Absent from a
+       * platform older than this field. */
+      attachments?: Array<{ id: string; filename: string | null }>;
       createdAt: string;
     }
   | {
@@ -480,6 +483,9 @@ export interface ProjectOperatorApi {
     ref: string,
     offset?: number,
   ): Promise<IntakeResult<OperatorTicketDetail>>;
+  /** The bytes of a file in `timeline`, or a 404. Served as an image, a PDF or
+   * plain text; anything else only as a download. */
+  attachment(projectSlug: string, ref: string, attachmentId: string): Promise<Response>;
   changeTicket(
     projectSlug: string,
     ticketId: string,

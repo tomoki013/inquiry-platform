@@ -36,12 +36,19 @@ import {
 } from "@inquiry-platform/core";
 import { z } from "zod";
 import { AppRepository, type AppRow } from "./db/apps";
+import { FileStore, serveFile } from "./db/files";
+import { SupportRepository } from "./db/support";
 import { ExternalMailDesk } from "./domain/external-mail-desk";
 import { internalFailure, validationFailure } from "./domain/failures";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
 import { inquiryShareContext, shareThread } from "./inquiry-share";
+import { privateCipher } from "./privacy/crypto";
+import { privateBucket } from "./privacy/files";
 import { buildServices } from "./services";
+
+/** What a binding works on: an app, or a service that has no app. */
+type Project = Pick<AppRow, "id" | "slug" | "name">;
 
 const forbidden = {
   ok: false as const,
@@ -207,13 +214,21 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
   private async scope(
     projectSlug: string,
   ): Promise<
-    { ok: true; grant: ProjectOperatorProps; app: AppRow } | typeof forbidden | typeof notFound
+    { ok: true; grant: ProjectOperatorProps; app: Project } | typeof forbidden | typeof notFound
   > {
     const grant = this.grant();
     if (!grant || typeof projectSlug !== "string" || !grant.projects.includes(projectSlug)) {
       return forbidden;
     }
-    const app = await new AppRepository(this.services.db).findBySlug(projectSlug);
+    // A service with inquiries of its own need not be an app. `unassigned` is
+    // no project: a binding names what it works on.
+    const app =
+      (await new AppRepository(this.services.db).findBySlug(projectSlug)) ??
+      (await this.env.DB.prepare(
+        "SELECT id, slug, name FROM services WHERE slug = ? AND id <> 'unassigned' AND is_active = 1",
+      )
+        .bind(projectSlug)
+        .first<Project>());
     return app ? { ok: true, grant, app } : notFound;
   }
 
@@ -224,7 +239,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
   }
 
   /** A ticket of this project, by id or number, or `null` for anything else. */
-  private async ticket(app: AppRow, ref: string): Promise<Ticket | null> {
+  private async ticket(app: Project, ref: string): Promise<Ticket | null> {
     if (typeof ref !== "string" || ref.length === 0 || ref.length > 200) return null;
     const row = await this.tickets.row(ref);
     return row && row.service_id === app.id ? row : null;
@@ -363,6 +378,36 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
       return await this.detail(ticket.id, at);
     } catch (error) {
       return internalFailure("operator.getTicket", error);
+    }
+  }
+
+  /**
+   * One file a mail came with, as `timeline` lists it. Bytes do not fit the
+   * other answers' shape, so this one is a `Response`: 404 for anything that
+   * is not this ticket's.
+   */
+  async attachment(projectSlug: string, ref: string, attachmentId: string): Promise<Response> {
+    const missing = () => Response.json({ error: "NOT_FOUND" }, { status: 404 });
+    try {
+      const scoped = await this.scope(projectSlug);
+      if (!scoped.ok || typeof attachmentId !== "string") return missing();
+      const ticket = await this.ticket(scoped.app, ref);
+      if (!ticket?.thread_id || !this.env.PRIVATE_FILES) return missing();
+      const db = await this.services.registry.forProject(scoped.app.id);
+      const found = await new SupportRepository(db).findThreadAttachment(
+        ticket.thread_id,
+        attachmentId,
+      );
+      if (!found) return missing();
+      return await serveFile(
+        new FileStore(privateBucket(this.env.PRIVATE_FILES, privateCipher(this.env))),
+        found.r2_key,
+        found.content_type,
+        found.original_filename,
+      );
+    } catch (error) {
+      internalFailure("operator.attachment", error);
+      return Response.json({ error: "INTERNAL_ERROR" }, { status: 500 });
     }
   }
 
@@ -900,7 +945,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
 
   /** A template of this project, or `null` for a shared one, another
    * project's, or none. */
-  private async ownTemplate(app: AppRow, templateId: unknown): Promise<ReplyTemplate | null> {
+  private async ownTemplate(app: Project, templateId: unknown): Promise<ReplyTemplate | null> {
     if (typeof templateId !== "string" || templateId.length === 0 || templateId.length > 200) {
       return null;
     }
@@ -908,7 +953,7 @@ export class ProjectOperator extends WorkerEntrypoint<AdminCoreEnv> implements P
     return found.ok && found.value.appId === app.id ? found.value : null;
   }
 
-  private async projectView(app: AppRow): Promise<OperatorProject> {
+  private async projectView(app: Project): Promise<OperatorProject> {
     const settings = await this.services.reply.listSettings();
     const own = settings.ok ? settings.value.find((row) => row.appId === app.id) : undefined;
     return {
@@ -1006,6 +1051,10 @@ function toDetail(
             recipient: item.value.visibility === "INTERNAL" ? null : item.value.recipient,
             subject: item.value.visibility === "INTERNAL" ? null : (item.value.subject ?? null),
             body: item.value.body,
+            attachments: (item.value.attachments ?? []).map(({ id, originalFilename }) => ({
+              id,
+              filename: originalFilename,
+            })),
             createdAt: item.value.created_at,
           }
         : {
