@@ -35,7 +35,7 @@ import {
   supportReplySubjectSchema,
   ticketDomainSchema,
 } from "@inquiry-platform/core";
-import { dispositionFor, FileStore } from "./db/files";
+import { FileStore, serveFile } from "./db/files";
 import { ReportRepository } from "./db/reports";
 import { SupportRepository } from "./db/support";
 import { ExternalMailDesk } from "./domain/external-mail-desk";
@@ -786,7 +786,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
       if (Date.now() >= Date.parse(attachment.created_at) + 30 * 86400_000) {
         return json({ error: "EXPIRED" }, 410);
       }
-      return await stream(
+      return await serveFile(
         files,
         attachment.r2_key,
         attachment.content_type,
@@ -845,7 +845,7 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
         decodeURIComponent(supportDownload[2] as string),
       );
       if (!attachment) return json({ error: "NOT_FOUND" }, 404);
-      return await stream(
+      return await serveFile(
         files,
         attachment.r2_key,
         attachment.content_type,
@@ -866,27 +866,6 @@ function reportIdOf(input: unknown): unknown {
 
 function threadIdOf(input: unknown): unknown {
   return (input as { threadId?: unknown } | null)?.threadId;
-}
-
-async function stream(
-  files: FileStore,
-  key: string,
-  contentType: string,
-  filename: string | null,
-): Promise<Response> {
-  const object = await files.get(key);
-  if (!object) return json({ error: "NOT_FOUND" }, 404);
-  const { contentType: served, disposition } = dispositionFor(contentType, filename ?? undefined);
-  return new Response(object.body, {
-    headers: {
-      "Content-Type": served,
-      "Content-Disposition": disposition,
-      // Belt and braces on top of the type allowlist: even a file served
-      // inline cannot be sniffed into something executable.
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
-    },
-  });
 }
 
 export { HeldContacts } from "./held-contacts";

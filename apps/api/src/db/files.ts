@@ -72,3 +72,25 @@ export function dispositionFor(
     disposition: `${safe ? "inline" : "attachment"}; filename="${label}"`,
   };
 }
+
+/** The bytes, for whoever was already allowed to see them. */
+export async function serveFile(
+  files: FileStore,
+  key: string,
+  contentType: string,
+  filename: string | null,
+): Promise<Response> {
+  const object = await files.get(key);
+  if (!object) return Response.json({ error: "NOT_FOUND" }, { status: 404 });
+  const { contentType: served, disposition } = dispositionFor(contentType, filename ?? undefined);
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": served,
+      "Content-Disposition": disposition,
+      // Belt and braces on top of the type allowlist: even a file served
+      // inline cannot be sniffed into something executable.
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
+}

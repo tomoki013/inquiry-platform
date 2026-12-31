@@ -575,6 +575,19 @@ export class SupportRepository {
       .first<SupportAttachmentRow>();
   }
 
+  /** By the conversation it came in with, whichever of its messages carried it. */
+  async findThreadAttachment(
+    threadId: string,
+    attachmentId: string,
+  ): Promise<SupportAttachmentRow | null> {
+    return await this.db
+      .prepare(
+        "SELECT * FROM support_attachments WHERE id = ? AND message_id IN (SELECT id FROM support_messages WHERE thread_id = ?)",
+      )
+      .bind(attachmentId, threadId)
+      .first<SupportAttachmentRow>();
+  }
+
   async messageThreadId(messageId: string): Promise<string | null> {
     const row = await this.db
       .prepare("SELECT thread_id FROM support_messages WHERE id = ?")
