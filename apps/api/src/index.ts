@@ -45,6 +45,7 @@ import { ExternalMailOutbound } from "./domain/external-mail-outbound";
 import { expireExternalMailBodies } from "./domain/external-mail-retention";
 import { internalFailure, notFound, validationFailure } from "./domain/failures";
 import { sha256Hex } from "./domain/identity";
+import { recordBacklog } from "./domain/metrics";
 import { expireReportEvidence } from "./domain/report-retention";
 import { Scope } from "./domain/scope";
 import type { AdminCoreEnv } from "./env";
@@ -684,6 +685,9 @@ export default class AdminCore extends WorkerEntrypoint<AdminCoreEnv> implements
     await this.services.jobs
       .purge()
       .catch(() => console.log(JSON.stringify({ event: "delivery.purge_failed" })));
+    await recordBacklog(this.env).catch(() =>
+      console.log(JSON.stringify({ event: "backlog_metric.failed" })),
+    );
     await this.services.reports.retryReceipts();
     await this.services.reply
       .retryInquiryReceipts()
