@@ -1546,11 +1546,11 @@ describe("external mail import review", () => {
       error: { code: "CONFLICT", fields: { threading: "review" } },
     });
   });
-  it("records delivery events that report the transport's Message-ID for our own header", async () => {
+  it("takes the transport's Message-ID from delivery events and threads replies to it", async () => {
     const { project, env } = await setup();
     const resultId = crypto.randomUUID();
-    // Like Resend: the send returns only its id, and its webhooks report the
-    // transport's Message-ID, not the one we put in the header.
+    // Like Resend: the send returns only its id, the transport replaces our
+    // Message-ID header, and the webhooks report the one recipients see.
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: resultId }));
     const sender = "contact@example.com";
     const configured = {
@@ -1602,7 +1602,20 @@ describe("external mail import review", () => {
         .prepare("SELECT provider_message_id FROM support_messages WHERE id=?")
         .bind(id)
         .first("provider_message_id"),
-    ).toBe(`<${id}@example.com>`);
+    ).toBe(event.messageId);
+    const reply = await buildServices(configured, () => {}).support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: draft.to[0],
+        to: sender,
+        messageId: "<reply@partner.example.com>",
+        inReplyTo: event.messageId,
+        subject: "Re: Hello",
+        bodyText: "A reply",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(reply).toMatchObject({ ok: true, value: { threadId: id, newThread: false } });
   });
   it.each([
     ["here", false],

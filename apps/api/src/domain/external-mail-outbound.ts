@@ -519,9 +519,10 @@ export class ExternalMailOutbound {
           .bind(row.id, event.transportId)
           .first<{ provider_message_id: string | null; message_id_checked_at: string | null }>()
       : null;
-    // A send that carries our own Message-ID keeps it: the provider reports its
-    // transport's ID instead (Resend passes no message_id back on send), and that
-    // difference is no conflict. Replies reference the header we set.
+    // The Message-ID we put on a send is a placeholder: the transport replaces
+    // the header and the send's answer does not say with what, so only the
+    // delivery events carry the ID that recipients see and reply to. Taking it
+    // in place of ours is no conflict.
     const ownMessageId = Boolean(previous?.provider_message_id?.startsWith(`<${row.id}@`));
     if (
       event.messageId &&
@@ -538,13 +539,19 @@ export class ExternalMailOutbound {
           ON CONFLICT(project_id,event_id) DO UPDATE SET event_digest=CASE WHEN event_digest=excluded.event_digest THEN event_digest ELSE NULL END`,
         )
         .bind(project, row.id, event.eventId, eventDigest, event.type, at),
-      ...(event.messageId && !ownMessageId
+      ...(event.messageId
         ? [
             db
               .prepare(
-                "UPDATE support_messages SET provider_message_id=?,message_id_checked_at=COALESCE(message_id_checked_at,?) WHERE id=? AND (message_id_checked_at IS NULL OR provider_message_id=?)",
+                "UPDATE support_messages SET provider_message_id=?,message_id_checked_at=COALESCE(message_id_checked_at,?) WHERE id=? AND (message_id_checked_at IS NULL OR provider_message_id=? OR provider_message_id=?)",
               )
-              .bind(event.messageId, at, row.id, event.messageId),
+              .bind(
+                event.messageId,
+                at,
+                row.id,
+                event.messageId,
+                ownMessageId ? previous?.provider_message_id : null,
+              ),
           ]
         : []),
       ...(event.type === "delivered"
