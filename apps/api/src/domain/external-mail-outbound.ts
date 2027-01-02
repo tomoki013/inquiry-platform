@@ -519,10 +519,16 @@ export class ExternalMailOutbound {
           .bind(row.id, event.transportId)
           .first<{ provider_message_id: string | null; message_id_checked_at: string | null }>()
       : null;
+    // A send that carries our own Message-ID keeps it: the provider reports its
+    // transport's ID instead (Resend passes no message_id back on send), and that
+    // difference is no conflict. Replies reference the header we set.
+    const ownMessageId = Boolean(previous?.provider_message_id?.startsWith(`<${row.id}@`));
     if (
       event.messageId &&
       (!previous ||
-        (previous.message_id_checked_at && previous.provider_message_id !== event.messageId))
+        (previous.message_id_checked_at &&
+          !ownMessageId &&
+          previous.provider_message_id !== event.messageId))
     )
       return fail("CONFLICT", "配送イベントの Message-ID が一致しません。");
     await db.batch([
@@ -532,7 +538,7 @@ export class ExternalMailOutbound {
           ON CONFLICT(project_id,event_id) DO UPDATE SET event_digest=CASE WHEN event_digest=excluded.event_digest THEN event_digest ELSE NULL END`,
         )
         .bind(project, row.id, event.eventId, eventDigest, event.type, at),
-      ...(event.messageId
+      ...(event.messageId && !ownMessageId
         ? [
             db
               .prepare(
