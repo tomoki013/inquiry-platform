@@ -1546,6 +1546,77 @@ describe("external mail import review", () => {
       error: { code: "CONFLICT", fields: { threading: "review" } },
     });
   });
+  it("takes the transport's Message-ID from delivery events and threads replies to it", async () => {
+    const { project, env } = await setup();
+    const resultId = crypto.randomUUID();
+    // Like Resend: the send returns only its id, the transport replaces our
+    // Message-ID header, and the webhooks report the one recipients see.
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ id: resultId }));
+    const sender = "contact@example.com";
+    const configured = {
+      ...env,
+      MAIL_API_KEY_ORBIT: "mock-only",
+      PROJECT_MAIL_PROVIDERS: {
+        [project]: { apiKeyBinding: "MAIL_API_KEY_ORBIT", supportEmail: sender },
+      },
+      EXTERNAL_MAIL_IDENTITIES: {
+        [project]: [{ address: sender, name: "Example Service", verified: true }],
+      },
+    };
+    const { registry } = buildServices(configured, () => {});
+    const outbound = new ExternalMailOutbound(configured, registry, fetcher);
+    const id = crypto.randomUUID();
+    const draft = {
+      id,
+      revision: 0,
+      from: sender,
+      to: ["business@partner.example.com"],
+      subject: "Hello",
+      bodyText: "Hello",
+    };
+    expect(await outbound.saveDraft(project, draft, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+    });
+    await outbound.send(project, id, 1, Scope.all, reviewer.id);
+    await outbound.drain();
+    const event = {
+      type: "sent",
+      transportId: resultId,
+      at: new Date().toISOString(),
+      messageId: "<0106-transport-id@transport.example.net>",
+      recipients: draft.to,
+    };
+    expect(await outbound.recordEvent(project, { ...event, eventId: "event-sent" })).toEqual({
+      ok: true,
+      value: null,
+    });
+    const delivered = { ...event, eventId: "event-delivered", type: "delivered" };
+    expect(await outbound.recordEvent(project, delivered)).toEqual({ ok: true, value: null });
+    expect(await outbound.list(project, Scope.all, reviewer.id)).toMatchObject({
+      ok: true,
+      value: [{ state: "delivered" }],
+    });
+    const projectDb = await registry.forProject(project);
+    expect(
+      await projectDb
+        .prepare("SELECT provider_message_id FROM support_messages WHERE id=?")
+        .bind(id)
+        .first("provider_message_id"),
+    ).toBe(event.messageId);
+    const reply = await buildServices(configured, () => {}).support.ingestInboundEmail(
+      {
+        appSlug: "orbit",
+        from: draft.to[0],
+        to: sender,
+        messageId: "<reply@partner.example.com>",
+        inReplyTo: event.messageId,
+        subject: "Re: Hello",
+        bodyText: "A reply",
+      },
+      { type: "email", id: "mail-ingress" },
+    );
+    expect(reply).toMatchObject({ ok: true, value: { threadId: id, newThread: false } });
+  });
   it.each([
     ["here", false],
     ["on the ticket platform", true],

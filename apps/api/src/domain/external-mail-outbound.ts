@@ -519,10 +519,17 @@ export class ExternalMailOutbound {
           .bind(row.id, event.transportId)
           .first<{ provider_message_id: string | null; message_id_checked_at: string | null }>()
       : null;
+    // The Message-ID we put on a send is a placeholder: the transport replaces
+    // the header and the send's answer does not say with what, so only the
+    // delivery events carry the ID that recipients see and reply to. Taking it
+    // in place of ours is no conflict.
+    const ownMessageId = Boolean(previous?.provider_message_id?.startsWith(`<${row.id}@`));
     if (
       event.messageId &&
       (!previous ||
-        (previous.message_id_checked_at && previous.provider_message_id !== event.messageId))
+        (previous.message_id_checked_at &&
+          !ownMessageId &&
+          previous.provider_message_id !== event.messageId))
     )
       return fail("CONFLICT", "配送イベントの Message-ID が一致しません。");
     await db.batch([
@@ -536,9 +543,15 @@ export class ExternalMailOutbound {
         ? [
             db
               .prepare(
-                "UPDATE support_messages SET provider_message_id=?,message_id_checked_at=COALESCE(message_id_checked_at,?) WHERE id=? AND (message_id_checked_at IS NULL OR provider_message_id=?)",
+                "UPDATE support_messages SET provider_message_id=?,message_id_checked_at=COALESCE(message_id_checked_at,?) WHERE id=? AND (message_id_checked_at IS NULL OR provider_message_id=? OR provider_message_id=?)",
               )
-              .bind(event.messageId, at, row.id, event.messageId),
+              .bind(
+                event.messageId,
+                at,
+                row.id,
+                event.messageId,
+                ownMessageId ? previous?.provider_message_id : null,
+              ),
           ]
         : []),
       ...(event.type === "delivered"
